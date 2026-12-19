@@ -29,6 +29,10 @@ After scripted clicks (toggling a milestone, `+` twice, switching to the Element
 
 > **How these were made:** `showcase` was compiled by Rattle's AnTT-hosted bootstrap compiler, which uses the reference front end and the verified stage-0 backend (see [Building](#building)). Running it takes about 2.5 seconds: it lays out and rasterizes each frame, injects the hover and clicks, and encodes the PNGs with RPUI's own encoder. The files in `docs/screenshots` are its output, byte for byte, which is why they're uncompressed. The same source built with `rustc` gives pixel-identical frames.
 
+The same view in a live X11 window, from `examples/live` built by the full Rattle compiler with `-O3`. The window speaks the X11 wire protocol over TCP itself (here to Xvfb), and its first frame matches the PNG above exactly:
+
+![Live X11 window](docs/screenshots/04-live-x11.png)
+
 ## The API
 
 ```rust
@@ -93,7 +97,8 @@ This is a proof of concept, started the day after Rattle's release.
 
 - **Written in Rattle:** the library, the demo and every stage of the pipeline are Rattle source (`.rt` files).
 - **Compiled by Rattle:** yes. AnTT's stage-0 compiler takes `core`, `std`, `rpui`, `dashboard` and `showcase` to a 1.7 MB x86-64 executable with no stubbed functions. That backend has no integer/float casts, `floor`, `round` or `sqrt`, so [`num.rt`](crates/rpui/src/num.rt) builds them from plain float arithmetic. A full bootstrap of Rattle's optimizing compiler is running, which will make frames much faster and enable `examples/live`.
-- **X11:** `rpui_x11` speaks the protocol correctly when the same source is built with `rustc` and pointed at Xvfb. It hasn't been run as a Rattle binary yet, because stage 0 can't make TCP sockets.
+- **X11:** works as a Rattle binary built by the full compiler (screenshot above). Stage 0 can't make TCP sockets, so it can't build `examples/live`.
+- **Layout:** flex items don't shrink yet, so a row whose content is wider than its box overflows. The "Mark all done" button runs about 4 px into its card's padding.
 - **Proofs:** none yet. All builds so far are `--unproved`. The dashboard's counter is just demo state. Natural first contracts are that layout keeps children inside their parent's content box and that the rasterizer never writes out of bounds, which would let the `.rt` modules move out of the Rust dialect.
 
 Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), keyboard input and focus, scrolling and clipping, and incremental re-layout.
