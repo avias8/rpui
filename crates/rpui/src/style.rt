@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The style of an element, which its builder methods fill in.
+
+#![dialect(Rust)]
+
+use crate::color::{rgb, Rgba};
+use crate::geometry::Edges;
+use crate::text::FontWeight;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Length {
+    /// As big as the content.
+    Auto,
+    /// A fixed number of pixels.
+    Px(f32),
+    /// A fraction of the parent's content box.
+    Relative(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Direction {
+    Row,
+    Column,
+}
+
+/// Placement on the cross axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
+/// Placement on the main axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Justify {
+    Start,
+    Center,
+    End,
+    SpaceBetween,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub color: Rgba,
+    pub offset_y: f32,
+    pub blur: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Style {
+    pub direction: Direction,
+    pub align: Align,
+    pub justify: Justify,
+    pub gap: f32,
+    pub width: Length,
+    pub height: Length,
+    pub min_width: f32,
+    pub flex_grow: f32,
+    pub padding: Edges,
+    pub background: Option<Rgba>,
+    /// A vertical gradient from `background` to this color.
+    pub gradient_to: Option<Rgba>,
+    pub border_width: f32,
+    pub border_color: Rgba,
+    pub corner_radius: f32,
+    pub shadow: Option<Shadow>,
+    /// Text styles are inherited by children that don't set their own.
+    pub text_color: Option<Rgba>,
+    pub text_size: Option<f32>,
+    pub font_weight: Option<FontWeight>,
+    pub hover_background: Option<Rgba>,
+    pub hover_border_color: Option<Rgba>,
+}
+
+impl Style {
+    pub fn new() -> Style {
+        Style {
+            direction: Direction::Column,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            gap: 0.0,
+            width: Length::Auto,
+            height: Length::Auto,
+            min_width: 0.0,
+            flex_grow: 0.0,
+            padding: Edges::zero(),
+            background: None,
+            gradient_to: None,
+            border_width: 0.0,
+            border_color: rgb(0x000000),
+            corner_radius: 0.0,
+            shadow: None,
+            text_color: None,
+            text_size: None,
+            font_weight: None,
+            hover_background: None,
+            hover_border_color: None,
+        }
+    }
+}
+
+/// What a child inherits from its parent: the text style.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub color: Rgba,
+    pub size: f32,
+    pub weight: FontWeight,
+}
+
+impl TextStyle {
+    pub fn default() -> TextStyle {
+        TextStyle { color: rgb(0x0f172a), size: 14.0, weight: FontWeight::Regular }
+    }
+
+    /// This text style, with whatever `style` sets in place of it.
+    pub fn refine(&self, style: &Style) -> TextStyle {
+        TextStyle {
+            color: style.text_color.unwrap_or(self.color),
+            size: style.text_size.unwrap_or(self.size),
+            weight: style.font_weight.unwrap_or(self.weight),
+        }
+    }
+}

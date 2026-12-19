@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Elements: the tree that a view renders each frame, with GPUI-like builders.
+//!
+//! ```ignore
+//! div().flex_row().gap(8.0).p(12.0).bg(rgb(0xffffff)).rounded(8.0)
+//!     .child(text("Count"))
+//!     .on_click(|this: &mut Counter| this.count += 1)
+//! ```
+
+#![dialect(Rust)]
+
+use crate::color::Rgba;
+use crate::geometry::Edges;
+use crate::style::{Align, Direction, Justify, Length, Shadow, Style};
+use crate::text::FontWeight;
+
+/// A click handler, which gets the view that rendered the element.
+pub type Handler<V> = Box<dyn Fn(&mut V)>;
+
+pub enum Element<V> {
+    Div(Div<V>),
+    Text(Text),
+}
+
+pub struct Div<V> {
+    pub style: Style,
+    pub children: Vec<Element<V>>,
+    pub on_click: Option<Handler<V>>,
+}
+
+pub struct Text {
+    pub content: String,
+    pub color: Option<Rgba>,
+    pub size: Option<f32>,
+    pub weight: Option<FontWeight>,
+}
+
+pub fn div<V>() -> Div<V> {
+    Div { style: Style::new(), children: Vec::new(), on_click: None }
+}
+
+pub fn text<S: Into<String>>(content: S) -> Text {
+    Text { content: content.into(), color: None, size: None, weight: None }
+}
+
+impl<V> From<Div<V>> for Element<V> {
+    fn from(div: Div<V>) -> Element<V> {
+        Element::Div(div)
+    }
+}
+
+impl<V> From<Text> for Element<V> {
+    fn from(text: Text) -> Element<V> {
+        Element::Text(text)
+    }
+}
+
+impl<V> From<&str> for Element<V> {
+    fn from(s: &str) -> Element<V> {
+        Element::Text(text(s))
+    }
+}
+
+impl<V> From<String> for Element<V> {
+    fn from(s: String) -> Element<V> {
+        Element::Text(text(s))
+    }
+}
+
+impl Text {
+    pub fn color(mut self, color: Rgba) -> Text {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn size(mut self, size: f32) -> Text {
+        self.size = Some(size);
+        self
+    }
+
+    pub fn weight(mut self, weight: FontWeight) -> Text {
+        self.weight = Some(weight);
+        self
+    }
+
+    pub fn semibold(self) -> Text {
+        self.weight(FontWeight::Semibold)
+    }
+}
+
+impl<V> Div<V> {
+    pub fn child<E: Into<Element<V>>>(mut self, child: E) -> Div<V> {
+        self.children.push(child.into());
+        self
+    }
+
+    pub fn children<E: Into<Element<V>>, I: IntoIterator<Item = E>>(mut self, children: I) -> Div<V> {
+        for child in children {
+            self.children.push(child.into());
+        }
+        self
+    }
+
+    /// Calls `handler` with the view when the element is clicked.
+    pub fn on_click<F: Fn(&mut V) + 'static>(mut self, handler: F) -> Div<V> {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+
+    // Layout
+
+    pub fn flex_row(mut self) -> Div<V> {
+        self.style.direction = Direction::Row;
+        self.style.align = Align::Start;
+        self
+    }
+
+    pub fn flex_col(mut self) -> Div<V> {
+        self.style.direction = Direction::Column;
+        self
+    }
+
+    pub fn items_center(mut self) -> Div<V> {
+        self.style.align = Align::Center;
+        self
+    }
+
+    pub fn items_start(mut self) -> Div<V> {
+        self.style.align = Align::Start;
+        self
+    }
+
+    pub fn items_end(mut self) -> Div<V> {
+        self.style.align = Align::End;
+        self
+    }
+
+    pub fn items_stretch(mut self) -> Div<V> {
+        self.style.align = Align::Stretch;
+        self
+    }
+
+    pub fn justify_center(mut self) -> Div<V> {
+        self.style.justify = Justify::Center;
+        self
+    }
+
+    pub fn justify_end(mut self) -> Div<V> {
+        self.style.justify = Justify::End;
+        self
+    }
+
+    pub fn justify_between(mut self) -> Div<V> {
+        self.style.justify = Justify::SpaceBetween;
+        self
+    }
+
+    pub fn gap(mut self, gap: f32) -> Div<V> {
+        self.style.gap = gap;
+        self
+    }
+
+    pub fn flex_1(mut self) -> Div<V> {
+        self.style.flex_grow = 1.0;
+        self
+    }
+
+    pub fn flex_grow(mut self, grow: f32) -> Div<V> {
+        self.style.flex_grow = grow;
+        self
+    }
+
+    pub fn w(mut self, width: f32) -> Div<V> {
+        self.style.width = Length::Px(width);
+        self
+    }
+
+    pub fn h(mut self, height: f32) -> Div<V> {
+        self.style.height = Length::Px(height);
+        self
+    }
+
+    pub fn size(self, side: f32) -> Div<V> {
+        self.w(side).h(side)
+    }
+
+    pub fn w_full(mut self) -> Div<V> {
+        self.style.width = Length::Relative(1.0);
+        self
+    }
+
+    pub fn h_full(mut self) -> Div<V> {
+        self.style.height = Length::Relative(1.0);
+        self
+    }
+
+    pub fn w_frac(mut self, fraction: f32) -> Div<V> {
+        self.style.width = Length::Relative(fraction);
+        self
+    }
+
+    pub fn min_w(mut self, width: f32) -> Div<V> {
+        self.style.min_width = width;
+        self
+    }
+
+    pub fn p(mut self, padding: f32) -> Div<V> {
+        self.style.padding = Edges::all(padding);
+        self
+    }
+
+    pub fn px(mut self, padding: f32) -> Div<V> {
+        self.style.padding.left = padding;
+        self.style.padding.right = padding;
+        self
+    }
+
+    pub fn py(mut self, padding: f32) -> Div<V> {
+        self.style.padding.top = padding;
+        self.style.padding.bottom = padding;
+        self
+    }
+
+    // Paint
+
+    pub fn bg(mut self, color: Rgba) -> Div<V> {
+        self.style.background = Some(color);
+        self
+    }
+
+    /// A vertical gradient from `top` to `bottom`.
+    pub fn gradient(mut self, top: Rgba, bottom: Rgba) -> Div<V> {
+        self.style.background = Some(top);
+        self.style.gradient_to = Some(bottom);
+        self
+    }
+
+    pub fn border(mut self, width: f32, color: Rgba) -> Div<V> {
+        self.style.border_width = width;
+        self.style.border_color = color;
+        self
+    }
+
+    pub fn rounded(mut self, radius: f32) -> Div<V> {
+        self.style.corner_radius = radius;
+        self
+    }
+
+    pub fn rounded_full(self) -> Div<V> {
+        self.rounded(9999.0)
+    }
+
+    pub fn shadow(mut self, color: Rgba, offset_y: f32, blur: f32) -> Div<V> {
+        self.style.shadow = Some(Shadow { color, offset_y, blur });
+        self
+    }
+
+    pub fn hover_bg(mut self, color: Rgba) -> Div<V> {
+        self.style.hover_background = Some(color);
+        self
+    }
+
+    pub fn hover_border(mut self, color: Rgba) -> Div<V> {
+        self.style.hover_border_color = Some(color);
+        self
+    }
+
+    // Text, which children inherit
+
+    pub fn text_color(mut self, color: Rgba) -> Div<V> {
+        self.style.text_color = Some(color);
+        self
+    }
+
+    pub fn text_size(mut self, size: f32) -> Div<V> {
+        self.style.text_size = Some(size);
+        self
+    }
+
+    pub fn text_sm(self) -> Div<V> {
+        self.text_size(12.0)
+    }
+
+    pub fn text_lg(self) -> Div<V> {
+        self.text_size(18.0)
+    }
+
+    pub fn text_xl(self) -> Div<V> {
+        self.text_size(28.0)
+    }
+
+    pub fn font_weight(mut self, weight: FontWeight) -> Div<V> {
+        self.style.font_weight = Some(weight);
+        self
+    }
+
+    pub fn font_medium(self) -> Div<V> {
+        self.font_weight(FontWeight::Medium)
+    }
+
+    pub fn font_semibold(self) -> Div<V> {
+        self.font_weight(FontWeight::Semibold)
+    }
+}

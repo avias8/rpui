@@ -1,0 +1,29 @@
+// RPUI: a GPU-UI-style, retained-mode UI toolkit written in Rattle.
+// SPDX-License-Identifier: Apache-2.0
+
+//! RPUI builds a tree of elements every frame from your view's state, lays it
+//! out with a flexbox engine, paints it into a scene of primitives, and
+//! rasterizes the scene in software. Everything, from the layout engine to the
+//! PNG encoder and the X11 wire protocol, is written in Rattle.
+
+#![dialect(Rust)]
+
+pub mod color;
+pub mod element;
+pub mod font_data;
+pub mod geometry;
+pub mod layout;
+pub mod png;
+pub mod raster;
+pub mod scene;
+pub mod style;
+pub mod text;
+pub mod window;
+pub mod x11;
+
+pub use color::{hsla, rgb, rgba, Rgba};
+pub use element::{div, text, Div, Element, Text};
+pub use geometry::{point, px_bounds, size, Bounds, Edges, Point, Size};
+pub use style::{Align, Direction, Justify, Length, Style};
+pub use text::FontWeight;
+pub use window::{Render, Window};

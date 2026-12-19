@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The scene: a flat list of primitives, in paint order, that a frame's
+//! layout tree turns into.
+
+#![dialect(Rust)]
+
+use crate::color::Rgba;
+use crate::geometry::{Bounds, Point};
+use crate::layout::{Node, NodeKind};
+use crate::text::FaceData;
+
+pub enum Primitive {
+    Shadow {
+        bounds: Bounds,
+        corner_radius: f32,
+        blur: f32,
+        color: Rgba,
+    },
+    Quad {
+        bounds: Bounds,
+        corner_radius: f32,
+        background: Rgba,
+        gradient_to: Option<Rgba>,
+        border_width: f32,
+        border_color: Rgba,
+    },
+    Glyphs {
+        origin: Point,
+        text: String,
+        face: &'static FaceData,
+        color: Rgba,
+    },
+}
+
+pub struct Scene {
+    pub primitives: Vec<Primitive>,
+}
+
+impl Scene {
+    pub fn new() -> Scene {
+        Scene { primitives: Vec::new() }
+    }
+
+    /// Paints a node and its children, with hover styles for nodes under `mouse`.
+    pub fn paint(&mut self, node: &Node, mouse: Option<Point>) {
+        match &node.kind {
+            NodeKind::Div { style, .. } => {
+                let hovered = match mouse {
+                    Some(p) => node.bounds.contains(p),
+                    None => false,
+                };
+                let radius = style.corner_radius.min(node.bounds.size.width / 2.0).min(node.bounds.size.height / 2.0);
+                if let Some(shadow) = style.shadow {
+                    self.primitives.push(Primitive::Shadow {
+                        bounds: node.bounds.translate(0.0, shadow.offset_y),
+                        corner_radius: radius,
+                        blur: shadow.blur,
+                        color: shadow.color,
+                    });
+                }
+                let mut background = style.background;
+                let mut border_color = style.border_color;
+                if hovered {
+                    if let Some(h) = style.hover_background {
+                        background = Some(h);
+                    }
+                    if let Some(h) = style.hover_border_color {
+                        border_color = h;
+                    }
+                }
+                if background.is_some() || style.border_width > 0.0 {
+                    self.primitives.push(Primitive::Quad {
+                        bounds: node.bounds,
+                        corner_radius: radius,
+                        background: background.unwrap_or(Rgba::transparent()),
+                        gradient_to: if hovered && style.hover_background.is_some() { None } else { style.gradient_to },
+                        border_width: style.border_width,
+                        border_color,
+                    });
+                }
+            }
+            NodeKind::Text { lines, face, style } => {
+                let mut y = node.bounds.top();
+                for line in lines {
+                    self.primitives.push(Primitive::Glyphs {
+                        origin: Point { x: node.bounds.left(), y: y + (face.line_height() - (face.ascent + face.descent) as f32) / 2.0 },
+                        text: line.clone(),
+                        face: *face,
+                        color: style.color,
+                    });
+                    y += face.line_height();
+                }
+            }
+        }
+        for child in &node.children {
+            self.paint(child, mouse);
+        }
+    }
+}

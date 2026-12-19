@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Text: the baked glyph atlas, face selection, measuring and line wrapping.
+
+#![dialect(Rust)]
+
+use crate::font_data;
+
+/// One glyph of the atlas. `advance` is in quarter pixels. `left` and `top`
+/// place the coverage box relative to the pen and the line's top.
+pub struct GlyphData {
+    pub advance: u16,
+    pub left: i16,
+    pub top: i16,
+    pub width: u16,
+    pub height: u16,
+    /// One character a pixel, from 'a' (empty) to 'p' (fully covered).
+    pub coverage: &'static str,
+}
+
+pub struct FaceData {
+    pub size: u16,
+    pub ascent: u16,
+    pub descent: u16,
+    /// The printable ASCII range, from ' ' to '~', then a check mark, a
+    /// bullet, a right arrow and a multiplication sign.
+    pub glyphs: &'static [GlyphData],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FontWeight {
+    Regular,
+    Medium,
+    Semibold,
+    Bold,
+}
+
+/// Chooses the baked face closest to a size and weight.
+pub fn face(size: f32, weight: FontWeight) -> &'static FaceData {
+    if size >= 24.0 {
+        &font_data::BOLD_28
+    } else if size >= 16.0 {
+        &font_data::SEMIBOLD_18
+    } else if size <= 12.5 {
+        &font_data::REGULAR_12
+    } else {
+        match weight {
+            FontWeight::Regular => &font_data::REGULAR_14,
+            FontWeight::Medium => &font_data::MEDIUM_14,
+            FontWeight::Semibold | FontWeight::Bold => &font_data::SEMIBOLD_14,
+        }
+    }
+}
+
+impl FaceData {
+    pub fn glyph(&self, c: char) -> &GlyphData {
+        let code = c as u32;
+        let index = if code >= 32 && code < 127 {
+            code - 32
+        } else {
+            match code {
+                0x2713 => 95,
+                0x2022 => 96,
+                0x2192 => 97,
+                0xd7 => 98,
+                _ => '?' as u32 - 32,
+            }
+        };
+        &self.glyphs[index as usize]
+    }
+
+    pub fn line_height(&self) -> f32 {
+        (self.ascent + self.descent) as f32 * 1.15
+    }
+
+    pub fn width_of(&self, s: &str) -> f32 {
+        let mut quarters: u32 = 0;
+        for c in s.chars() {
+            quarters += self.glyph(c).advance as u32;
+        }
+        quarters as f32 / 4.0
+    }
+
+    /// Breaks text into lines no wider than `max_width`, at spaces.
+    pub fn wrap(&self, s: &str, max_width: f32) -> Vec<String> {
+        if self.width_of(s) <= max_width {
+            return vec![s.to_string()];
+        }
+        let mut lines = Vec::new();
+        let mut line = String::new();
+        for word in s.split(' ') {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{} {}", line, word) };
+            if !line.is_empty() && self.width_of(&candidate) > max_width {
+                lines.push(line);
+                line = word.to_string();
+            } else {
+                line = candidate;
+            }
+        }
+        lines.push(line);
+        lines
+    }
+}

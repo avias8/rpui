@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Points, sizes and rectangles, in logical pixels.
+
+#![dialect(Rust)]
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub origin: Point,
+    pub size: Size,
+}
+
+/// Insets on each side, as used by padding and borders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edges {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+pub fn point(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+pub fn size(width: f32, height: f32) -> Size {
+    Size { width, height }
+}
+
+pub fn px_bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds {
+    Bounds { origin: point(x, y), size: size(width, height) }
+}
+
+impl Size {
+    pub fn zero() -> Size {
+        size(0.0, 0.0)
+    }
+}
+
+impl Edges {
+    pub fn all(value: f32) -> Edges {
+        Edges { top: value, right: value, bottom: value, left: value }
+    }
+
+    pub fn zero() -> Edges {
+        Edges::all(0.0)
+    }
+
+    pub fn horizontal(&self) -> f32 {
+        self.left + self.right
+    }
+
+    pub fn vertical(&self) -> f32 {
+        self.top + self.bottom
+    }
+}
+
+impl Bounds {
+    pub fn left(&self) -> f32 {
+        self.origin.x
+    }
+
+    pub fn top(&self) -> f32 {
+        self.origin.y
+    }
+
+    pub fn right(&self) -> f32 {
+        self.origin.x + self.size.width
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.origin.y + self.size.height
+    }
+
+    pub fn contains(&self, p: Point) -> bool {
+        p.x >= self.left() && p.x < self.right() && p.y >= self.top() && p.y < self.bottom()
+    }
+
+    /// The bounds shrunk by `edges` on each side, never smaller than zero.
+    pub fn inset(&self, edges: Edges) -> Bounds {
+        px_bounds(
+            self.origin.x + edges.left,
+            self.origin.y + edges.top,
+            max(self.size.width - edges.horizontal(), 0.0),
+            max(self.size.height - edges.vertical(), 0.0),
+        )
+    }
+
+    /// The bounds grown by `by` on every side.
+    pub fn dilate(&self, by: f32) -> Bounds {
+        px_bounds(self.origin.x - by, self.origin.y - by, self.size.width + 2.0 * by, self.size.height + 2.0 * by)
+    }
+
+    /// The overlap of two rectangles, which is empty when they are apart.
+    pub fn intersect(&self, other: &Bounds) -> Bounds {
+        let left = max(self.left(), other.left());
+        let top = max(self.top(), other.top());
+        let right = min(self.right(), other.right());
+        let bottom = min(self.bottom(), other.bottom());
+        px_bounds(left, top, max(right - left, 0.0), max(bottom - top, 0.0))
+    }
+
+    pub fn translate(&self, dx: f32, dy: f32) -> Bounds {
+        px_bounds(self.origin.x + dx, self.origin.y + dy, self.size.width, self.size.height)
+    }
+}
+
+pub fn max(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn min(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn clamp(v: f32, low: f32, high: f32) -> f32 {
+    max(low, min(v, high))
+}

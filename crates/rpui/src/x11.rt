@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A window on an X11 server, spoken to over TCP with the X11 wire protocol
+//! directly: no Xlib, no XCB, no foreign code. The server has to listen on TCP
+//! and allow the connection, as with `Xvfb :1 -listen tcp -ac`.
+
+#![dialect(Rust)]
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
+use crate::geometry::point;
+use crate::window::{Render, Window};
+
+pub struct Connection {
+    stream: TcpStream,
+    next_id: u32,
+    id_mask: u32,
+    root: u32,
+    max_request_bytes: usize,
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    bytes[at] as u16 | (bytes[at + 1] as u16) << 8
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u16_at(bytes, at) as u32 | (u16_at(bytes, at + 2) as u32) << 16
+}
+
+fn i16_at(bytes: &[u8], at: usize) -> i16 {
+    u16_at(bytes, at) as i16
+}
+
+/// A request being written, little-endian.
+struct Request {
+    bytes: Vec<u8>,
+}
+
+impl Request {
+    fn new(opcode: u8, detail: u8) -> Request {
+        Request { bytes: vec![opcode, detail, 0, 0] }
+    }
+
+    fn u8(mut self, v: u8) -> Request {
+        self.bytes.push(v);
+        self
+    }
+
+    fn u16(mut self, v: u16) -> Request {
+        self.bytes.push(v as u8);
+        self.bytes.push((v >> 8) as u8);
+        self
+    }
+
+    fn u32(self, v: u32) -> Request {
+        self.u16(v as u16).u16((v >> 16) as u16)
+    }
+
+    fn data(mut self, data: &[u8]) -> Request {
+        self.bytes.extend_from_slice(data);
+        while self.bytes.len() % 4 != 0 {
+            self.bytes.push(0);
+        }
+        self
+    }
+
+    /// Fills in the length, in four-byte units.
+    fn finish(mut self) -> Vec<u8> {
+        let units = self.bytes.len() / 4;
+        self.bytes[2] = units as u8;
+        self.bytes[3] = (units >> 8) as u8;
+        self.bytes
+    }
+}
+
+pub enum Event {
+    Expose,
+    Press { x: i16, y: i16 },
+    Motion { x: i16, y: i16 },
+    Key { code: u8 },
+    Other,
+}
+
+const EXPOSURE: u32 = 0x8000;
+const BUTTON_PRESS: u32 = 0x4;
+const POINTER_MOTION: u32 = 0x40;
+const KEY_PRESS: u32 = 0x1;
+
+impl Connection {
+    /// Connects to the display named by `$DISPLAY`, such as `:1`.
+    pub fn open() -> Connection {
+        let display = std::env::var("DISPLAY").unwrap_or(":0".to_string());
+        let number: u16 = display.trim_start_matches(':').split('.').next().unwrap_or("0").parse().unwrap_or(0);
+        let mut stream = TcpStream::connect(("127.0.0.1", 6000 + number)).expect("could not reach the X server over TCP");
+        stream.write_all(&[b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+
+        let mut head = [0u8; 8];
+        stream.read_exact(&mut head).unwrap();
+        if head[0] != 1 {
+            panic!("the X server refused the connection; start it with -ac");
+        }
+        let mut setup = vec![0u8; u16_at(&head, 6) as usize * 4];
+        stream.read_exact(&mut setup).unwrap();
+
+        let id_base = u32_at(&setup, 4);
+        let id_mask = u32_at(&setup, 8);
+        let vendor_len = u16_at(&setup, 16) as usize;
+        let max_request_units = u16_at(&setup, 18) as usize;
+        let formats = setup[21] as usize;
+        let screen = 32 + (vendor_len + 3) / 4 * 4 + formats * 8;
+        let root = u32_at(&setup, screen);
+        Connection { stream, next_id: id_base, id_mask, root, max_request_bytes: max_request_units * 4 }
+    }
+
+    fn id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id = (self.next_id & !self.id_mask) | ((self.next_id + 1) & self.id_mask);
+        id
+    }
+
+    fn send(&mut self, request: Vec<u8>) {
+        self.stream.write_all(&request).unwrap();
+    }
+
+    /// Creates and maps a window, and returns it with a graphics context.
+    pub fn create_window(&mut self, width: u16, height: u16, title: &str) -> (u32, u32) {
+        let window = self.id();
+        let root = self.root;
+        self.send(
+            Request::new(1, 0) // CreateWindow, depth copied from the parent
+                .u32(window).u32(root)
+                .u16(0).u16(0).u16(width).u16(height).u16(0)
+                .u16(1) // InputOutput
+                .u32(0) // the parent's visual
+                .u32(0x2 | 0x800) // background pixel, event mask
+                .u32(0xffffff)
+                .u32(EXPOSURE | BUTTON_PRESS | POINTER_MOTION | KEY_PRESS)
+                .finish(),
+        );
+        // ChangeProperty WM_NAME (39), of type STRING (31).
+        self.send(
+            Request::new(18, 0).u32(window).u32(39).u32(31).u8(8).u8(0).u16(0).u32(title.len() as u32).data(title.as_bytes()).finish(),
+        );
+        let gc = self.id();
+        self.send(Request::new(55, 0).u32(gc).u32(window).u32(0).finish()); // CreateGC
+        self.send(Request::new(8, 0).u32(window).finish()); // MapWindow
+        (window, gc)
+    }
+
+    /// Copies an RGB canvas into the window, in strips that fit a request.
+    pub fn put_image(&mut self, window: u32, gc: u32, canvas: &crate::raster::Canvas) {
+        let row_bytes = canvas.width * 4;
+        let mut rows_per_strip = (self.max_request_bytes - 64) / row_bytes;
+        if rows_per_strip == 0 {
+            rows_per_strip = 1;
+        }
+        let mut y = 0;
+        while y < canvas.height {
+            let rows = if canvas.height - y < rows_per_strip { canvas.height - y } else { rows_per_strip };
+            let mut data = Vec::with_capacity(rows * row_bytes);
+            for row in y..y + rows {
+                for x in 0..canvas.width {
+                    let i = (row * canvas.width + x) * 3;
+                    data.push(canvas.pixels[i + 2]);
+                    data.push(canvas.pixels[i + 1]);
+                    data.push(canvas.pixels[i]);
+                    data.push(0);
+                }
+            }
+            self.send(
+                Request::new(72, 2) // PutImage, ZPixmap
+                    .u32(window).u32(gc)
+                    .u16(canvas.width as u16).u16(rows as u16)
+                    .u16(0).u16(y as u16)
+                    .u8(0).u8(24).u16(0)
+                    .data(&data)
+                    .finish(),
+            );
+            y += rows;
+        }
+    }
+
+    /// Waits for the next event, skipping errors and replies.
+    pub fn next_event(&mut self) -> Event {
+        let mut e = [0u8; 32];
+        self.stream.read_exact(&mut e).unwrap();
+        match e[0] & 0x7f {
+            0 => {
+                eprintln!("X error {} on request {}", e[1], e[10]);
+                Event::Other
+            }
+            1 => {
+                let extra = u32_at(&e, 4) as usize * 4;
+                let mut rest = vec![0u8; extra];
+                self.stream.read_exact(&mut rest).unwrap();
+                Event::Other
+            }
+            2 => Event::Key { code: e[1] },
+            4 => Event::Press { x: i16_at(&e, 24), y: i16_at(&e, 26) },
+            6 => Event::Motion { x: i16_at(&e, 24), y: i16_at(&e, 26) },
+            12 => Event::Expose,
+            _ => Event::Other,
+        }
+    }
+}
+
+/// Opens `window` on the X server and runs it until a key `q` (or Escape) is pressed.
+pub fn run<V: Render>(mut window: Window<V>, title: &str) {
+    let mut x = Connection::open();
+    let (id, gc) = x.create_window(window.width as u16, window.height as u16, title);
+    loop {
+        let redraw = match x.next_event() {
+            Event::Expose => true,
+            Event::Press { x: px, y: py } => {
+                window.click(point(px as f32, py as f32));
+                true
+            }
+            Event::Motion { x: px, y: py } => {
+                window.mouse_move(point(px as f32, py as f32));
+                true
+            }
+            Event::Key { code } => {
+                // 9 is Escape and 24 is q on the usual keymaps.
+                if code == 9 || code == 24 {
+                    return;
+                }
+                false
+            }
+            Event::Other => false,
+        };
+        if redraw {
+            let canvas = window.draw();
+            x.put_image(id, gc, &canvas);
+        }
+    }
+}

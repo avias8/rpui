@@ -1,0 +1,11 @@
+RPUI
+Copyright 2026 the RPUI authors
+
+This product includes glyphs rasterized from the Inter typeface
+(https://rsms.me/inter/), Copyright 2016 The Inter Project Authors,
+licensed under the SIL Open Font License 1.1. They are in
+crates/rpui/src/font_data.rt.
+
+RPUI is built with Rattle (https://github.com/anthropics/rattle),
+Copyright 2026 Anthropic PBC, licensed under the Apache License 2.0.
+RPUI is an independent project and is not affiliated with Anthropic.

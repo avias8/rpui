@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A minimal PNG encoder: one IDAT of stored (uncompressed) deflate blocks,
+//! with its own CRC-32 and Adler-32. No compression library needed.
+
+#![dialect(Rust)]
+
+use crate::raster::Canvas;
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    let mut n = 0;
+    while n < 256 {
+        let mut c = n as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 == 1 { 0xedb88320 ^ (c >> 1) } else { c >> 1 };
+            k += 1;
+        }
+        table[n] = c;
+        n += 1;
+    }
+    let mut crc = 0xffffffffu32;
+    for &b in bytes {
+        crc = table[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xffffffff
+}
+
+fn push_u32(out: &mut Vec<u8>, v: u32) {
+    out.push((v >> 24) as u8);
+    out.push((v >> 16) as u8);
+    out.push((v >> 8) as u8);
+    out.push(v as u8);
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+    push_u32(out, data.len() as u32);
+    let mut body = Vec::with_capacity(data.len() + 4);
+    body.extend_from_slice(kind);
+    body.extend_from_slice(data);
+    out.extend_from_slice(&body);
+    push_u32(out, crc32(&body));
+}
+
+/// The canvas as a PNG file.
+pub fn encode(canvas: &Canvas) -> Vec<u8> {
+    // Each row starts with filter type 0.
+    let stride = canvas.width * 3;
+    let mut raw = Vec::with_capacity((stride + 1) * canvas.height);
+    for y in 0..canvas.height {
+        raw.push(0);
+        raw.extend_from_slice(&canvas.pixels[y * stride..(y + 1) * stride]);
+    }
+
+    // zlib header, stored blocks of at most 65535 bytes, then Adler-32.
+    let mut z = vec![0x78, 0x01];
+    let mut at = 0;
+    while at < raw.len() {
+        let len = if raw.len() - at > 65535 { 65535 } else { raw.len() - at };
+        let last = at + len == raw.len();
+        z.push(if last { 1 } else { 0 });
+        z.push(len as u8);
+        z.push((len >> 8) as u8);
+        z.push(!(len as u16) as u8);
+        z.push((!(len as u16) >> 8) as u8);
+        z.extend_from_slice(&raw[at..at + len]);
+        at += len;
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    push_u32(&mut z, (b << 16) | a);
+
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut header = Vec::new();
+    push_u32(&mut header, canvas.width as u32);
+    push_u32(&mut header, canvas.height as u32);
+    header.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}

@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A small flexbox engine. `measure` finds an element's natural size, and
+//! `arrange` places an element and its children inside given bounds, turning
+//! the element tree into a tree of laid-out nodes.
+
+#![dialect(Rust)]
+
+use crate::element::{Element, Handler};
+use crate::geometry::{max, px_bounds, size, Bounds, Size};
+use crate::style::{Align, Direction, Justify, Length, Style, TextStyle};
+use crate::text::{face, FaceData};
+
+/// A laid-out element.
+pub struct Node {
+    pub bounds: Bounds,
+    pub kind: NodeKind,
+    pub children: Vec<Node>,
+}
+
+pub enum NodeKind {
+    Div {
+        style: Style,
+        /// An index into the frame's handlers, if the element is clickable.
+        handler: Option<usize>,
+    },
+    Text {
+        lines: Vec<String>,
+        face: &'static FaceData,
+        style: TextStyle,
+    },
+}
+
+fn resolve(length: Length, parent: Option<f32>) -> Option<f32> {
+    match length {
+        Length::Auto => None,
+        Length::Px(px) => Some(px),
+        Length::Relative(fraction) => match parent {
+            Some(p) => Some(p * fraction),
+            None => None,
+        },
+    }
+}
+
+fn main_of(direction: Direction, s: Size) -> f32 {
+    match direction {
+        Direction::Row => s.width,
+        Direction::Column => s.height,
+    }
+}
+
+fn cross_of(direction: Direction, s: Size) -> f32 {
+    match direction {
+        Direction::Row => s.height,
+        Direction::Column => s.width,
+    }
+}
+
+/// An element's natural size, given at most `max_width` (and the parent's
+/// content box, for relative lengths).
+pub fn measure<V>(element: &Element<V>, max_width: Option<f32>, inherited: TextStyle) -> Size {
+    match element {
+        Element::Text(t) => {
+            let ts = TextStyle {
+                color: t.color.unwrap_or(inherited.color),
+                size: t.size.unwrap_or(inherited.size),
+                weight: t.weight.unwrap_or(inherited.weight),
+            };
+            let f = face(ts.size, ts.weight);
+            let lines = match max_width {
+                Some(w) => f.wrap(&t.content, w),
+                None => vec![t.content.clone()],
+            };
+            let mut widest: f32 = 0.0;
+            for line in &lines {
+                widest = max(widest, f.width_of(line));
+            }
+            size(widest.ceil(), f.line_height() * lines.len() as f32)
+        }
+        Element::Div(d) => {
+            let style = &d.style;
+            let ts = inherited.refine(style);
+            let fixed_w = resolve(style.width, max_width);
+            let inner_max = match fixed_w.or(max_width) {
+                Some(w) => Some(max(w - style.padding.horizontal(), 0.0)),
+                None => None,
+            };
+            let gaps = style.gap * (d.children.len() as f32 - 1.0).max(0.0);
+            let mut main: f32 = 0.0;
+            let mut cross: f32 = 0.0;
+            for child in &d.children {
+                let child_max = match style.direction {
+                    Direction::Column => inner_max,
+                    Direction::Row => None,
+                };
+                let s = measure(child, child_max, ts);
+                main += main_of(style.direction, s);
+                cross = max(cross, cross_of(style.direction, s));
+            }
+            main += gaps;
+            let (content_w, content_h) = match style.direction {
+                Direction::Row => (main, cross),
+                Direction::Column => (cross, main),
+            };
+            let w = fixed_w.unwrap_or(content_w + style.padding.horizontal());
+            let h = match style.height {
+                Length::Px(px) => px,
+                _ => content_h + style.padding.vertical(),
+            };
+            size(max(w, style.min_width), h)
+        }
+    }
+}
+
+/// Lays `element` out inside `bounds`, moving its click handlers into
+/// `handlers` so that a hit test can find them by index.
+pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, handlers: &mut Vec<Handler<V>>) -> Node {
+    match element {
+        Element::Text(t) => {
+            let ts = TextStyle {
+                color: t.color.unwrap_or(inherited.color),
+                size: t.size.unwrap_or(inherited.size),
+                weight: t.weight.unwrap_or(inherited.weight),
+            };
+            let f = face(ts.size, ts.weight);
+            let lines = f.wrap(&t.content, bounds.size.width + 0.5);
+            Node { bounds, kind: NodeKind::Text { lines, face: f, style: ts }, children: Vec::new() }
+        }
+        Element::Div(d) => {
+            let style = d.style;
+            let ts = inherited.refine(&style);
+            let content = bounds.inset(style.padding);
+            let direction = style.direction;
+            let count = d.children.len();
+            let gaps = style.gap * (count as f32 - 1.0).max(0.0);
+            let available_main = main_of(direction, content.size);
+            let available_cross = cross_of(direction, content.size);
+
+            // The base size of each child along the main axis, and its grow factor.
+            let mut bases: Vec<f32> = Vec::new();
+            let mut grows: Vec<f32> = Vec::new();
+            let mut total_base: f32 = 0.0;
+            let mut total_grow: f32 = 0.0;
+            for child in &d.children {
+                let (base, grow) = match child {
+                    Element::Div(cd) => {
+                        let fixed = match direction {
+                            Direction::Row => resolve(cd.style.width, Some(content.size.width)),
+                            Direction::Column => resolve(cd.style.height, Some(content.size.height)),
+                        };
+                        let base = match fixed {
+                            Some(v) => v,
+                            None if cd.style.flex_grow > 0.0 => 0.0,
+                            None => {
+                                let limit = match direction {
+                                    Direction::Row => None,
+                                    Direction::Column => Some(content.size.width),
+                                };
+                                main_of(direction, measure(child, limit, ts))
+                            }
+                        };
+                        (base, cd.style.flex_grow)
+                    }
+                    Element::Text(_) => {
+                        let limit = Some(content.size.width);
+                        (main_of(direction, measure(child, limit, ts)), 0.0)
+                    }
+                };
+                total_base += base;
+                total_grow += grow;
+                bases.push(base);
+                grows.push(grow);
+            }
+
+            let free = max(available_main - total_base - gaps, 0.0);
+            let mut cursor: f32 = 0.0;
+            let mut spacing = style.gap;
+            if total_grow == 0.0 {
+                match style.justify {
+                    Justify::Start => {}
+                    Justify::Center => cursor = free / 2.0,
+                    Justify::End => cursor = free,
+                    Justify::SpaceBetween => {
+                        if count > 1 {
+                            spacing = style.gap + free / (count as f32 - 1.0);
+                        }
+                    }
+                }
+            }
+
+            let mut nodes = Vec::new();
+            let mut index = 0;
+            for child in d.children {
+                let mut main_size = bases[index];
+                if total_grow > 0.0 {
+                    main_size += free * grows[index] / total_grow;
+                }
+                let stretch = match &child {
+                    Element::Div(cd) => {
+                        let fixed_cross = match direction {
+                            Direction::Row => resolve(cd.style.height, Some(content.size.height)),
+                            Direction::Column => resolve(cd.style.width, Some(content.size.width)),
+                        };
+                        match fixed_cross {
+                            Some(v) => Some(v),
+                            None if style.align == Align::Stretch => Some(available_cross),
+                            None => None,
+                        }
+                    }
+                    Element::Text(_) => match direction {
+                        Direction::Column if style.align == Align::Stretch => Some(available_cross),
+                        _ => None,
+                    },
+                };
+                let cross_size = match stretch {
+                    Some(v) => v,
+                    None => {
+                        let limit = match direction {
+                            Direction::Row => Some(main_size),
+                            Direction::Column => Some(available_cross),
+                        };
+                        cross_of(direction, measure(&child, limit, ts))
+                    }
+                };
+                let cross_offset = match style.align {
+                    Align::Start | Align::Stretch => 0.0,
+                    Align::Center => (available_cross - cross_size) / 2.0,
+                    Align::End => available_cross - cross_size,
+                };
+                let child_bounds = match direction {
+                    Direction::Row => px_bounds(content.left() + cursor, content.top() + cross_offset, main_size, cross_size),
+                    Direction::Column => px_bounds(content.left() + cross_offset, content.top() + cursor, cross_size, main_size),
+                };
+                nodes.push(arrange(child, child_bounds, ts, handlers));
+                cursor += main_size + spacing;
+                index += 1;
+            }
+
+            let handler = match d.on_click {
+                Some(h) => {
+                    handlers.push(h);
+                    Some(handlers.len() - 1)
+                }
+                None => None,
+            };
+            Node { bounds, kind: NodeKind::Div { style, handler }, children: nodes }
+        }
+    }
+}
+
+/// The handler of the innermost clickable node under `p`.
+pub fn hit_test(node: &Node, p: crate::geometry::Point) -> Option<usize> {
+    if !node.bounds.contains(p) {
+        return None;
+    }
+    let mut i = node.children.len();
+    while i > 0 {
+        i -= 1;
+        if let Some(found) = hit_test(&node.children[i], p) {
+            return Some(found);
+        }
+    }
+    match &node.kind {
+        NodeKind::Div { handler, .. } => *handler,
+        NodeKind::Text { .. } => None,
+    }
+}
