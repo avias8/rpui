@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Text: the baked glyph atlas, face selection, measuring and line wrapping.
+//! Text: the glyph atlas, read from a file at startup, with face selection,
+//! measuring and line wrapping. `tools/bake_font.py` writes the atlas.
 
 #![dialect(Rust)]
 
-use crate::font_data;
 use crate::num::int_f32;
 
-/// One glyph of the atlas. `advance` is in quarter pixels. `left` and `top`
-/// place the coverage box relative to the pen and the line's top.
-pub struct GlyphData {
+/// One glyph. `advance` is in quarter pixels. `left` and `top` place the
+/// coverage box relative to the pen and the line's top, and `offset` is where
+/// its coverage bytes start in the atlas.
+pub struct Glyph {
+    pub code: u32,
     pub advance: u16,
     pub left: i16,
     pub top: i16,
     pub width: u16,
     pub height: u16,
-    /// One character a pixel, from 'a' (empty) to 'p' (fully covered).
-    pub coverage: &'static str,
+    pub offset: usize,
 }
 
-pub struct FaceData {
+pub struct Face {
     pub size: u16,
+    pub weight: FontWeight,
     pub ascent: u16,
     pub descent: u16,
-    /// The printable ASCII range, from ' ' to '~', then a check mark, a
-    /// bullet, a right arrow and a multiplication sign.
-    pub glyphs: &'static [GlyphData],
+    /// Printable ASCII from ' ' to '~', then any others by code point.
+    pub glyphs: Vec<Glyph>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,38 +37,136 @@ pub enum FontWeight {
     Bold,
 }
 
-/// Chooses the baked face closest to a size and weight.
-pub fn face(size: f32, weight: FontWeight) -> &'static FaceData {
-    if size >= 24.0 {
-        &font_data::BOLD_28
-    } else if size >= 16.0 {
-        &font_data::SEMIBOLD_18
-    } else if size <= 12.5 {
-        &font_data::REGULAR_12
-    } else {
-        match weight {
-            FontWeight::Regular => &font_data::REGULAR_14,
-            FontWeight::Medium => &font_data::MEDIUM_14,
-            FontWeight::Semibold | FontWeight::Bold => &font_data::SEMIBOLD_14,
-        }
+fn weight_rank(weight: FontWeight) -> i32 {
+    match weight {
+        FontWeight::Regular => 0,
+        FontWeight::Medium => 1,
+        FontWeight::Semibold => 2,
+        FontWeight::Bold => 3,
     }
 }
 
-impl FaceData {
-    pub fn glyph(&self, c: char) -> &GlyphData {
-        let code = c as u32;
-        let index = if code >= 32 && code < 127 {
-            code - 32
-        } else {
-            match code {
-                0x2713 => 95,
-                0x2022 => 96,
-                0x2192 => 97,
-                0xd7 => 98,
-                _ => '?' as u32 - 32,
+/// Every face of the atlas, and one buffer of their coverage bytes.
+pub struct Fonts {
+    pub faces: Vec<Face>,
+    pub coverage: Vec<u8>,
+}
+
+/// Reads little-endian fields from the atlas file.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if self.at + n > self.bytes.len() {
+            return None;
+        }
+        let piece = &self.bytes[self.at..self.at + n];
+        self.at += n;
+        Some(piece)
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> Option<u16> {
+        let b = self.take(2)?;
+        Some(b[0] as u16 | (b[1] as u16) << 8)
+    }
+
+    fn i16(&mut self) -> Option<i16> {
+        Some(self.u16()? as i16)
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        Some(self.u16()? as u32 | (self.u16()? as u32) << 16)
+    }
+}
+
+impl Fonts {
+    /// Reads an atlas file, such as `assets/inter.rpfont`.
+    pub fn load(path: &str) -> Fonts {
+        let bytes = std::fs::read(path).expect("could not read the font atlas");
+        Fonts::parse(&bytes).expect("the font atlas is malformed")
+    }
+
+    pub fn parse(bytes: &[u8]) -> Option<Fonts> {
+        let mut r = Reader { bytes, at: 0 };
+        if r.take(8)? != b"RPUIFNT1" {
+            return None;
+        }
+        let face_count = r.u16()?;
+        let mut faces = Vec::new();
+        let mut coverage = Vec::new();
+        for _ in 0..face_count {
+            let size = r.u16()?;
+            let weight = match r.u8()? {
+                0 => FontWeight::Regular,
+                1 => FontWeight::Medium,
+                2 => FontWeight::Semibold,
+                _ => FontWeight::Bold,
+            };
+            let ascent = r.u16()?;
+            let descent = r.u16()?;
+            let glyph_count = r.u16()?;
+            let mut glyphs = Vec::new();
+            for _ in 0..glyph_count {
+                let code = r.u32()?;
+                let advance = r.u16()?;
+                let left = r.i16()?;
+                let top = r.i16()?;
+                let width = r.u16()?;
+                let height = r.u16()?;
+                let offset = coverage.len();
+                coverage.extend_from_slice(r.take(width as usize * height as usize)?);
+                glyphs.push(Glyph { code, advance, left, top, width, height, offset });
             }
-        };
-        &self.glyphs[index as usize]
+            faces.push(Face { size, weight, ascent, descent, glyphs });
+        }
+        Some(Fonts { faces, coverage })
+    }
+
+    /// The face nearest to a size, and then to a weight.
+    pub fn select(&self, size: f32, weight: FontWeight) -> usize {
+        let mut best = 0;
+        let mut best_score = 1.0e9f32;
+        let mut i = 0;
+        while i < self.faces.len() {
+            let face = &self.faces[i];
+            let size_gap = int_f32(face.size as i64) - size;
+            let size_gap = if size_gap < 0.0 { -size_gap } else { size_gap };
+            let weight_gap = weight_rank(face.weight) - weight_rank(weight);
+            let weight_gap = if weight_gap < 0 { -weight_gap } else { weight_gap };
+            let score = size_gap * 10.0 + int_f32(weight_gap as i64);
+            if score < best_score {
+                best = i;
+                best_score = score;
+            }
+            i += 1;
+        }
+        best
+    }
+
+    pub fn face(&self, index: usize) -> &Face {
+        &self.faces[index]
+    }
+}
+
+impl Face {
+    pub fn glyph(&self, c: char) -> &Glyph {
+        let code = c as u32;
+        if code >= 32 && code < 127 {
+            return &self.glyphs[(code - 32) as usize];
+        }
+        for g in &self.glyphs {
+            if g.code == code {
+                return g;
+            }
+        }
+        &self.glyphs[('?' as u32 - 32) as usize]
     }
 
     pub fn line_height(&self) -> f32 {

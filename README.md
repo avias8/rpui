@@ -9,12 +9,12 @@ Rattle has no C graphics stack on its only target (static x86-64 Linux, no glibc
 | Stage | File | What it does |
 |---|---|---|
 | Elements | [`element.rt`](crates/rpui/src/element.rt) | `div()` and `text()` builders: `.flex_row().gap(8.0).p(16.0).bg(..).rounded(8.0).on_click(..)` |
-| Layout | [`layout.rt`](crates/rpui/src/layout.rt) | A flexbox engine: rows, columns, gaps, padding, grow, fixed and relative sizes, alignment, justification and text wrapping, plus hit testing |
-| Scene | [`scene.rt`](crates/rpui/src/scene.rt) | Flattens the laid-out tree into shadows, quads and glyph runs, applying hover styles |
-| Raster | [`raster.rt`](crates/rpui/src/raster.rt) | A software rasterizer using signed distance fields: antialiased rounded rectangles, borders, gradients and soft shadows |
-| Text | [`text.rt`](crates/rpui/src/text.rt) | Glyphs from Inter, baked into a plain Rattle source file (no `include_bytes!` in Rattle), with measuring and wrapping |
+| Layout | [`layout.rt`](crates/rpui/src/layout.rt) | A flexbox engine: rows, columns, gaps, padding, grow, fixed and relative sizes, alignment, justification and text wrapping, plus hit testing. Measurements are cached, so each element is measured once per width limit |
+| Scene | [`scene.rt`](crates/rpui/src/scene.rt) | Flattens the laid-out tree into shadows, quads and glyph runs, applying hover styles, and diffs consecutive scenes into damage rectangles |
+| Raster | [`raster.rt`](crates/rpui/src/raster.rt) | A software rasterizer using signed distance fields: antialiased rounded rectangles, borders, gradients and soft shadows. Solid interiors skip the distance field, blending is integer-only, and drawing is clipped to the damaged regions |
+| Text | [`text.rt`](crates/rpui/src/text.rt) | Reads an 8-bit glyph atlas of Inter ([`assets/inter.rpfont`](assets/inter.rpfont), 85 KB) at startup, then selects faces, measures and wraps |
 | PNG | [`png.rt`](crates/rpui/src/png.rt) | A PNG encoder with its own CRC-32, Adler-32 and stored deflate blocks |
-| Window | [`window.rt`](crates/rpui/src/window.rt) | Owns the view, draws frames and routes clicks back to the handler that rendered them |
+| Window | [`window.rt`](crates/rpui/src/window.rt) | Owns the view, draws frames, repaints only what changed, and routes clicks back to the handler that rendered them |
 | X11 | [`rpui_x11`](crates/rpui_x11/src/lib.rt) | A live window that speaks the X11 wire protocol over TCP directly, with no Xlib or XCB |
 
 ## Screenshots
@@ -27,7 +27,7 @@ After scripted clicks (toggling a milestone, `+` twice, switching to the Element
 
 ![After clicks](docs/screenshots/03-after-clicks.png)
 
-> **How these were made:** `showcase` was compiled by Rattle's AnTT-hosted bootstrap compiler, which uses the reference front end and the verified stage-0 backend (see [Building](#building)). Running it takes about 35 seconds: it lays out and rasterizes each frame, injects the hover and clicks, and encodes the PNGs with RPUI's own encoder. The files in `docs/screenshots` are its output, byte for byte, which is why they're uncompressed. The same source built with `rustc` gives pixel-identical frames.
+> **How these were made:** `showcase` was compiled by Rattle's AnTT-hosted bootstrap compiler, which uses the reference front end and the verified stage-0 backend (see [Building](#building)). Running it takes about 2.5 seconds: it lays out and rasterizes each frame, injects the hover and clicks, and encodes the PNGs with RPUI's own encoder. The files in `docs/screenshots` are its output, byte for byte, which is why they're uncompressed. The same source built with `rustc` gives pixel-identical frames.
 
 ## The API
 
@@ -48,9 +48,10 @@ impl Render for Counter {
 }
 
 fn main() {
-    let mut window = Window::new(Counter { count: 0 }, 400, 120, rgb(0xffffff));
+    let fonts = rpui::text::Fonts::load("assets/inter.rpfont");
+    let mut window = Window::new(Counter { count: 0 }, 400, 120, rgb(0xffffff), fonts);
     window.save_png("counter.png");          // headless
-    // rpui::x11::run(window, "Counter");   // or a live window
+    // rpui_x11::run(window, "Counter");  // or a live window
 }
 ```
 
@@ -61,7 +62,7 @@ RPUI is two Rattle crates: `rpui` (the library) and `showcase` (the demo). Both 
 ```sh
 git clone --depth 1 https://github.com/anthropics/rattle ../rattle
 scripts/build.sh ../rattle            # writes build/showcase
-build/showcase docs/screenshots       # renders three frames as PNG
+build/showcase docs/screenshots       # run from the repo root, so it finds assets/inter.rpfont
 ```
 
 `scripts/build.sh` uses Rattle's full compiler if you've bootstrapped it (`rattle/build/rattle`, which takes 4-6 hours on 12 cores and 32 GiB). Otherwise, it builds AnTT with Cargo and has AnTT run Rattle's reference front end and its verified bootstrap backend ([`reference/stage0`](https://github.com/anthropics/rattle/tree/main/rattle/reference)). That route needs no prebuilt Rattle, about 16 GiB of RAM and around an hour on 4 cores.
@@ -72,6 +73,17 @@ The live window is in [`examples/live`](examples/live/src/main.rt), which uses t
 Xvfb :1 -screen 0 1280x800x24 -listen tcp -ac &   # or any X server with TCP enabled
 DISPLAY=:1 live                                   # q or Escape quits
 ```
+
+## Performance
+
+Every frame re-runs `render()` and layout, but only repaints what changed. `Scene::damage` walks the old and new primitive lists together, resynchronizing after an insertion, and the window clears and redraws just those rectangles. The X11 backend uploads only those regions. Moving the pointer onto a milestone repaints a single row.
+
+| Showcase run (3 frames, 1200×700), stage-0 Rattle binary | Time |
+|---|---|
+| First version: full repaint of every frame, float blending | 34.8 s |
+| Layout cache, partial repaint, solid interiors, integer blending | 2.5 s |
+
+Incremental frames are checked against full redraws, and they match pixel for pixel. The stage-0 backend does no optimization, so the full compiler's O3 output should be much faster again. SIMD rows (Rattle's `Simd<T, N>`) are next, but neither compiler available here could test them yet.
 
 ## Status
 

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The scene: a flat list of primitives, in paint order, that a frame's
-//! layout tree turns into.
+//! layout tree turns into. Comparing two scenes gives the regions that changed.
 
 #![dialect(Rust)]
 
 use crate::color::Rgba;
-use crate::geometry::{min, Bounds, Point};
-use crate::num::int_f32;
+use crate::geometry::{max, min, px_bounds, Bounds, Point};
 use crate::layout::{Node, NodeKind};
-use crate::text::FaceData;
+use crate::num::{ceil, floor, int_f32};
+use crate::text::Fonts;
 
+#[derive(Clone, PartialEq)]
 pub enum Primitive {
     Shadow {
         bounds: Bounds,
@@ -29,9 +30,27 @@ pub enum Primitive {
     Glyphs {
         origin: Point,
         text: String,
-        face: &'static FaceData,
+        /// An index into the window's fonts.
+        face: usize,
         color: Rgba,
     },
+}
+
+impl Primitive {
+    /// The pixels the primitive may touch, rounded out to whole pixels.
+    pub fn extent(&self, fonts: &Fonts) -> Bounds {
+        let b = match self {
+            Primitive::Shadow { bounds, blur, .. } => bounds.dilate(*blur),
+            Primitive::Quad { bounds, .. } => *bounds,
+            Primitive::Glyphs { origin, text, face, .. } => {
+                let f = fonts.face(*face);
+                px_bounds(origin.x - 2.0, origin.y - 2.0, f.width_of(text) + 4.0, int_f32((f.ascent + f.descent) as i64) + 4.0)
+            }
+        };
+        let left = floor(b.left());
+        let top = floor(b.top());
+        px_bounds(left, top, ceil(b.right()) - left, ceil(b.bottom()) - top)
+    }
 }
 
 pub struct Scene {
@@ -44,7 +63,7 @@ impl Scene {
     }
 
     /// Paints a node and its children, with hover styles for nodes under `mouse`.
-    pub fn paint(&mut self, node: &Node, mouse: Option<Point>) {
+    pub fn paint(&mut self, node: &Node, mouse: Option<Point>, fonts: &Fonts) {
         match &node.kind {
             NodeKind::Div { style, .. } => {
                 let hovered = match mouse {
@@ -82,20 +101,103 @@ impl Scene {
                 }
             }
             NodeKind::Text { lines, face, style } => {
+                let f = fonts.face(*face);
                 let mut y = node.bounds.top();
+                let lead = (f.line_height() - int_f32((f.ascent + f.descent) as i64)) / 2.0;
                 for line in lines {
                     self.primitives.push(Primitive::Glyphs {
-                        origin: Point { x: node.bounds.left(), y: y + (face.line_height() - int_f32((face.ascent + face.descent) as i64)) / 2.0 },
+                        origin: Point { x: node.bounds.left(), y: y + lead },
                         text: line.clone(),
                         face: *face,
                         color: style.color,
                     });
-                    y += face.line_height();
+                    y += f.line_height();
                 }
             }
         }
         for child in &node.children {
-            self.paint(child, mouse);
+            self.paint(child, mouse, fonts);
         }
+    }
+
+    /// The regions that differ between `old` and this scene: the extents of
+    /// every primitive that was added, removed or changed, merged. The two
+    /// lists are walked together, and after a mismatch the walk looks a few
+    /// primitives ahead for the place where they line up again, so that one
+    /// inserted quad (a hover background, say) doesn't damage all after it.
+    pub fn damage(&self, old: &Scene, fonts: &Fonts) -> Vec<Bounds> {
+        let new = &self.primitives;
+        let was = &old.primitives;
+        let mut rects: Vec<Bounds> = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < new.len() || j < was.len() {
+            if i < new.len() && j < was.len() && new[i] == was[j] {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            // Find the nearest pair (i + a, j + b) that matches again.
+            let mut found = None;
+            let mut reach = 1;
+            while found.is_none() && reach <= 8 {
+                let mut a = 0;
+                while a <= reach {
+                    let b = reach - a;
+                    if i + a < new.len() && j + b < was.len() && new[i + a] == was[j + b] {
+                        found = Some((a, b));
+                        break;
+                    }
+                    a += 1;
+                }
+                reach += 1;
+            }
+            let (a, b) = match found {
+                Some(step) => step,
+                None => (1, 1),
+            };
+            for k in i..(i + a).min(new.len()) {
+                add_rect(&mut rects, new[k].extent(fonts));
+            }
+            for k in j..(j + b).min(was.len()) {
+                add_rect(&mut rects, was[k].extent(fonts));
+            }
+            i += a;
+            j += b;
+        }
+        rects
+    }
+}
+
+fn touches(a: &Bounds, b: &Bounds) -> bool {
+    a.left() <= b.right() && b.left() <= a.right() && a.top() <= b.bottom() && b.top() <= a.bottom()
+}
+
+fn union(a: &Bounds, b: &Bounds) -> Bounds {
+    let left = min(a.left(), b.left());
+    let top = min(a.top(), b.top());
+    px_bounds(left, top, max(a.right(), b.right()) - left, max(a.bottom(), b.bottom()) - top)
+}
+
+/// Adds a rectangle, merging it with any it touches, and keeps at most 16.
+fn add_rect(rects: &mut Vec<Bounds>, rect: Bounds) {
+    let mut merged = rect;
+    let mut i = 0;
+    while i < rects.len() {
+        if touches(&rects[i], &merged) {
+            merged = union(&rects[i], &merged);
+            rects.remove(i);
+            i = 0;
+        } else {
+            i += 1;
+        }
+    }
+    rects.push(merged);
+    if rects.len() > 16 {
+        let mut all = rects[0];
+        for r in rects.iter() {
+            all = union(&all, r);
+        }
+        rects.clear();
+        rects.push(all);
     }
 }

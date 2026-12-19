@@ -2,18 +2,22 @@
 
 //! Windows and views. A view is any state that can render itself into an
 //! element tree; the window owns it, draws frames, and routes input back to it.
+//!
+//! The window keeps its last scene and framebuffer. Each new frame is compared
+//! with the last one, and only the regions that changed are repainted.
 
 #![dialect(Rust)]
 
 use crate::color::Rgba;
 use crate::element::{Div, Element, Handler};
-use crate::geometry::{px_bounds, Point};
+use crate::geometry::{px_bounds, Bounds, Point};
 use crate::layout::{arrange, hit_test, Node};
 use crate::num::usize_f32;
 use crate::png;
 use crate::raster::Canvas;
 use crate::scene::Scene;
 use crate::style::TextStyle;
+use crate::text::Fonts;
 
 /// State that can draw itself. `render` runs every frame, so the UI is always
 /// a function of the state, and handlers change the state with `&mut Self`.
@@ -26,13 +30,19 @@ pub struct Window<V: Render> {
     pub width: usize,
     pub height: usize,
     pub background: Rgba,
+    pub fonts: Fonts,
     pub mouse: Option<Point>,
     frame: Option<(Node, Vec<Handler<V>>)>,
+    canvas: Canvas,
+    scene: Option<Scene>,
+    /// The regions that the last `draw` repainted.
+    pub damage: Vec<Bounds>,
 }
 
 impl<V: Render> Window<V> {
-    pub fn new(view: V, width: usize, height: usize, background: Rgba) -> Window<V> {
-        Window { view, width, height, background, mouse: None, frame: None }
+    pub fn new(view: V, width: usize, height: usize, background: Rgba, fonts: Fonts) -> Window<V> {
+        let canvas = Canvas::new(width, height, background);
+        Window { view, width, height, background, fonts, mouse: None, frame: None, canvas, scene: None, damage: Vec::new() }
     }
 
     /// Renders the view and lays it out, keeping the result for hit tests.
@@ -40,20 +50,38 @@ impl<V: Render> Window<V> {
         let root: Element<V> = Element::Div(self.view.render());
         let mut handlers = Vec::new();
         let bounds = px_bounds(0.0, 0.0, usize_f32(self.width), usize_f32(self.height));
-        let node = arrange(root, bounds, TextStyle::default(), &mut handlers);
+        let node = arrange(root, bounds, TextStyle::default(), &self.fonts, &mut handlers);
         self.frame = Some((node, handlers));
     }
 
-    /// Draws a frame.
-    pub fn draw(&mut self) -> Canvas {
+    /// Draws a frame, repainting only what changed since the last one.
+    pub fn draw(&mut self) -> &Canvas {
         self.layout();
         let mut scene = Scene::new();
         if let Some((node, _)) = &self.frame {
-            scene.paint(node, self.mouse);
+            scene.paint(node, self.mouse, &self.fonts);
         }
-        let mut canvas = Canvas::new(self.width, self.height, self.background);
-        canvas.draw(&scene);
-        canvas
+        self.damage = match &self.scene {
+            Some(old) => scene.damage(old, &self.fonts),
+            None => vec![px_bounds(0.0, 0.0, usize_f32(self.width), usize_f32(self.height))],
+        };
+        for region in &self.damage {
+            self.canvas.clear(region, self.background);
+            self.canvas.draw(&scene, &self.fonts, Some(region));
+        }
+        self.scene = Some(scene);
+        &self.canvas
+    }
+
+    /// The framebuffer as the last `draw` left it.
+    pub fn draw_cached(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    /// Draws a whole frame from scratch, ignoring the last one.
+    pub fn redraw(&mut self) -> &Canvas {
+        self.scene = None;
+        self.draw()
     }
 
     pub fn mouse_move(&mut self, p: Point) {
@@ -79,7 +107,7 @@ impl<V: Render> Window<V> {
 
     /// Draws a frame and writes it as a PNG file.
     pub fn save_png(&mut self, path: &str) {
-        let canvas = self.draw();
-        std::fs::write(path, png::encode(&canvas)).expect("could not write the PNG");
+        self.draw();
+        std::fs::write(path, png::encode(&self.canvas)).expect("could not write the PNG");
     }
 }

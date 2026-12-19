@@ -2,7 +2,9 @@
 
 //! A small flexbox engine. `measure` finds an element's natural size, and
 //! `arrange` places an element and its children inside given bounds, turning
-//! the element tree into a tree of laid-out nodes.
+//! the element tree into a tree of laid-out nodes. Measurements are cached on
+//! the elements, so each element is measured once per width limit, however
+//! deep the tree.
 
 #![dialect(Rust)]
 
@@ -10,7 +12,7 @@ use crate::element::{Element, Handler};
 use crate::geometry::{max, px_bounds, size, Bounds, Size};
 use crate::num::{ceil, usize_f32};
 use crate::style::{Align, Direction, Justify, Length, Style, TextStyle};
-use crate::text::{face, FaceData};
+use crate::text::Fonts;
 
 /// A laid-out element.
 pub struct Node {
@@ -27,7 +29,8 @@ pub enum NodeKind {
     },
     Text {
         lines: Vec<String>,
-        face: &'static FaceData,
+        /// An index into the window's fonts.
+        face: usize,
         style: TextStyle,
     },
 }
@@ -57,17 +60,33 @@ fn cross_of(direction: Direction, s: Size) -> f32 {
     }
 }
 
-/// An element's natural size, given at most `max_width` (and the parent's
-/// content box, for relative lengths).
-pub fn measure<V>(element: &Element<V>, max_width: Option<f32>, inherited: TextStyle) -> Size {
+fn key_of(max_width: Option<f32>) -> f32 {
+    match max_width {
+        Some(w) => w,
+        None => -1.0,
+    }
+}
+
+fn text_style_of(t: &crate::element::Text, inherited: TextStyle) -> TextStyle {
+    TextStyle {
+        color: t.color.unwrap_or(inherited.color),
+        size: t.size.unwrap_or(inherited.size),
+        weight: t.weight.unwrap_or(inherited.weight),
+    }
+}
+
+/// An element's natural size, given at most `max_width`.
+pub fn measure<V>(element: &mut Element<V>, max_width: Option<f32>, inherited: TextStyle, fonts: &Fonts) -> Size {
+    let key = key_of(max_width);
     match element {
         Element::Text(t) => {
-            let ts = TextStyle {
-                color: t.color.unwrap_or(inherited.color),
-                size: t.size.unwrap_or(inherited.size),
-                weight: t.weight.unwrap_or(inherited.weight),
-            };
-            let f = face(ts.size, ts.weight);
+            if let Some((k, s)) = t.measured {
+                if k == key {
+                    return s;
+                }
+            }
+            let ts = text_style_of(t, inherited);
+            let f = fonts.face(fonts.select(ts.size, ts.weight));
             let lines = match max_width {
                 Some(w) => f.wrap(&t.content, w),
                 None => vec![t.content.clone()],
@@ -76,63 +95,70 @@ pub fn measure<V>(element: &Element<V>, max_width: Option<f32>, inherited: TextS
             for line in &lines {
                 widest = max(widest, f.width_of(line));
             }
-            size(ceil(widest), f.line_height() * usize_f32(lines.len()))
+            let s = size(ceil(widest), f.line_height() * usize_f32(lines.len()));
+            t.measured = Some((key, s));
+            s
         }
         Element::Div(d) => {
-            let style = &d.style;
-            let ts = inherited.refine(style);
-            let fixed_w = resolve(style.width, max_width);
+            if let Some((k, s)) = d.measured {
+                if k == key {
+                    return s;
+                }
+            }
+            let ts = inherited.refine(&d.style);
+            let direction = d.style.direction;
+            let padding = d.style.padding;
+            let fixed_w = resolve(d.style.width, max_width);
             let inner_max = match fixed_w.or(max_width) {
-                Some(w) => Some(max(w - style.padding.horizontal(), 0.0)),
+                Some(w) => Some(max(w - padding.horizontal(), 0.0)),
                 None => None,
             };
-            let gaps = style.gap * max(usize_f32(d.children.len()) - 1.0, 0.0);
+            let gaps = d.style.gap * max(usize_f32(d.children.len()) - 1.0, 0.0);
             let mut main: f32 = 0.0;
             let mut cross: f32 = 0.0;
-            for child in &d.children {
-                let child_max = match style.direction {
+            for child in d.children.iter_mut() {
+                let child_max = match direction {
                     Direction::Column => inner_max,
                     Direction::Row => None,
                 };
-                let s = measure(child, child_max, ts);
-                main += main_of(style.direction, s);
-                cross = max(cross, cross_of(style.direction, s));
+                let s = measure(child, child_max, ts, fonts);
+                main += main_of(direction, s);
+                cross = max(cross, cross_of(direction, s));
             }
             main += gaps;
-            let (content_w, content_h) = match style.direction {
+            let (content_w, content_h) = match direction {
                 Direction::Row => (main, cross),
                 Direction::Column => (cross, main),
             };
-            let w = fixed_w.unwrap_or(content_w + style.padding.horizontal());
-            let h = match style.height {
+            let w = fixed_w.unwrap_or(content_w + padding.horizontal());
+            let h = match d.style.height {
                 Length::Px(px) => px,
-                _ => content_h + style.padding.vertical(),
+                _ => content_h + padding.vertical(),
             };
-            size(max(w, style.min_width), h)
+            let s = size(max(w, d.style.min_width), h);
+            d.measured = Some((key, s));
+            s
         }
     }
 }
 
 /// Lays `element` out inside `bounds`, moving its click handlers into
 /// `handlers` so that a hit test can find them by index.
-pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, handlers: &mut Vec<Handler<V>>) -> Node {
+pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fonts: &Fonts, handlers: &mut Vec<Handler<V>>) -> Node {
     match element {
         Element::Text(t) => {
-            let ts = TextStyle {
-                color: t.color.unwrap_or(inherited.color),
-                size: t.size.unwrap_or(inherited.size),
-                weight: t.weight.unwrap_or(inherited.weight),
-            };
-            let f = face(ts.size, ts.weight);
-            let lines = f.wrap(&t.content, bounds.size.width + 0.5);
-            Node { bounds, kind: NodeKind::Text { lines, face: f, style: ts }, children: Vec::new() }
+            let ts = text_style_of(&t, inherited);
+            let face = fonts.select(ts.size, ts.weight);
+            let lines = fonts.face(face).wrap(&t.content, bounds.size.width + 0.5);
+            Node { bounds, kind: NodeKind::Text { lines, face, style: ts }, children: Vec::new() }
         }
         Element::Div(d) => {
             let style = d.style;
+            let mut children = d.children;
             let ts = inherited.refine(&style);
             let content = bounds.inset(style.padding);
             let direction = style.direction;
-            let count = d.children.len();
+            let count = children.len();
             let gaps = style.gap * max(usize_f32(count) - 1.0, 0.0);
             let available_main = main_of(direction, content.size);
             let available_cross = cross_of(direction, content.size);
@@ -142,30 +168,24 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, han
             let mut grows: Vec<f32> = Vec::new();
             let mut total_base: f32 = 0.0;
             let mut total_grow: f32 = 0.0;
-            for child in &d.children {
-                let (base, grow) = match child {
-                    Element::Div(cd) => {
-                        let fixed = match direction {
-                            Direction::Row => resolve(cd.style.width, Some(content.size.width)),
-                            Direction::Column => resolve(cd.style.height, Some(content.size.height)),
-                        };
-                        let base = match fixed {
-                            Some(v) => v,
-                            None if cd.style.flex_grow > 0.0 => 0.0,
-                            None => {
-                                let limit = match direction {
-                                    Direction::Row => None,
-                                    Direction::Column => Some(content.size.width),
-                                };
-                                main_of(direction, measure(child, limit, ts))
-                            }
-                        };
-                        (base, cd.style.flex_grow)
-                    }
-                    Element::Text(_) => {
-                        let limit = Some(content.size.width);
-                        (main_of(direction, measure(child, limit, ts)), 0.0)
-                    }
+            for child in children.iter_mut() {
+                let mut grow = 0.0;
+                let mut fixed = None;
+                if let Element::Div(cd) = &*child {
+                    fixed = match direction {
+                        Direction::Row => resolve(cd.style.width, Some(content.size.width)),
+                        Direction::Column => resolve(cd.style.height, Some(content.size.height)),
+                    };
+                    grow = cd.style.flex_grow;
+                }
+                let limit = match (direction, &*child) {
+                    (Direction::Row, Element::Div(_)) => None,
+                    _ => Some(content.size.width),
+                };
+                let base = match fixed {
+                    Some(v) => v,
+                    None if grow > 0.0 => 0.0,
+                    None => main_of(direction, measure(child, limit, ts, fonts)),
                 };
                 total_base += base;
                 total_grow += grow;
@@ -191,7 +211,7 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, han
 
             let mut nodes = Vec::new();
             let mut index = 0;
-            for child in d.children {
+            for mut child in children {
                 let mut main_size = bases[index];
                 if total_grow > 0.0 {
                     main_size += free * grows[index] / total_grow;
@@ -220,7 +240,7 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, han
                             Direction::Row => Some(main_size),
                             Direction::Column => Some(available_cross),
                         };
-                        cross_of(direction, measure(&child, limit, ts))
+                        cross_of(direction, measure(&mut child, limit, ts, fonts))
                     }
                 };
                 let cross_offset = match style.align {
@@ -232,7 +252,7 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, han
                     Direction::Row => px_bounds(content.left() + cursor, content.top() + cross_offset, main_size, cross_size),
                     Direction::Column => px_bounds(content.left() + cross_offset, content.top() + cursor, cross_size, main_size),
                 };
-                nodes.push(arrange(child, child_bounds, ts, handlers));
+                nodes.push(arrange(child, child_bounds, ts, fonts, handlers));
                 cursor += main_size + spacing;
                 index += 1;
             }

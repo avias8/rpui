@@ -10,7 +10,6 @@
 
 pub mod color;
 pub mod element;
-pub mod font_data;
 pub mod geometry;
 pub mod layout;
 pub mod num;

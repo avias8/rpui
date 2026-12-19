@@ -11,7 +11,7 @@
 #![dialect(Rust)]
 
 use crate::color::Rgba;
-use crate::geometry::Edges;
+use crate::geometry::{Edges, Size};
 use crate::style::{Align, Direction, Justify, Length, Shadow, Style};
 use crate::text::FontWeight;
 
@@ -27,6 +27,9 @@ pub struct Div<V> {
     pub style: Style,
     pub children: Vec<Element<V>>,
     pub on_click: Option<Handler<V>>,
+    /// The last measurement, for the width limit it was made with (-1 for
+    /// none), so layout measures each element once per limit.
+    pub measured: Option<(f32, Size)>,
 }
 
 pub struct Text {
@@ -34,14 +37,15 @@ pub struct Text {
     pub color: Option<Rgba>,
     pub size: Option<f32>,
     pub weight: Option<FontWeight>,
+    pub measured: Option<(f32, Size)>,
 }
 
 pub fn div<V>() -> Div<V> {
-    Div { style: Style::new(), children: Vec::new(), on_click: None }
+    Div { style: Style::new(), children: Vec::new(), on_click: None, measured: None }
 }
 
 pub fn text<S: Into<String>>(content: S) -> Text {
-    Text { content: content.into(), color: None, size: None, weight: None }
+    Text { content: content.into(), color: None, size: None, weight: None, measured: None }
 }
 
 impl<V> From<Div<V>> for Element<V> {

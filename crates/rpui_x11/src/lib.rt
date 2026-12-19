@@ -9,7 +9,7 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
-use rpui::num::int_f32;
+use rpui::num::{ceil_i32, floor_i32, int_f32};
 use rpui::{point, Render, Window};
 
 pub struct Connection {
@@ -149,19 +149,23 @@ impl Connection {
         (window, gc)
     }
 
-    /// Copies an RGB canvas into the window, in strips that fit a request.
-    pub fn put_image(&mut self, window: u32, gc: u32, canvas: &rpui::raster::Canvas) {
-        let row_bytes = canvas.width * 4;
+    /// Copies a region of an RGB canvas into the window, in strips that fit a request.
+    pub fn put_image(&mut self, window: u32, gc: u32, canvas: &rpui::raster::Canvas, x0: usize, y0: usize, x1: usize, y1: usize) {
+        let width = x1 - x0;
+        if width == 0 || y1 <= y0 {
+            return;
+        }
+        let row_bytes = width * 4;
         let mut rows_per_strip = (self.max_request_bytes - 64) / row_bytes;
         if rows_per_strip == 0 {
             rows_per_strip = 1;
         }
-        let mut y = 0;
-        while y < canvas.height {
-            let rows = if canvas.height - y < rows_per_strip { canvas.height - y } else { rows_per_strip };
+        let mut y = y0;
+        while y < y1 {
+            let rows = if y1 - y < rows_per_strip { y1 - y } else { rows_per_strip };
             let mut data = Vec::with_capacity(rows * row_bytes);
             for row in y..y + rows {
-                for x in 0..canvas.width {
+                for x in x0..x1 {
                     let i = (row * canvas.width + x) * 3;
                     data.push(canvas.pixels[i + 2]);
                     data.push(canvas.pixels[i + 1]);
@@ -172,8 +176,8 @@ impl Connection {
             self.send(
                 Request::new(72, 2) // PutImage, ZPixmap
                     .u32(window).u32(gc)
-                    .u16(canvas.width as u16).u16(rows as u16)
-                    .u16(0).u16(y as u16)
+                    .u16(width as u16).u16(rows as u16)
+                    .u16(x0 as u16).u16(y as u16)
                     .u8(0).u8(24).u16(0)
                     .data(&data)
                     .finish(),
@@ -211,8 +215,12 @@ pub fn run<V: Render>(mut window: Window<V>, title: &str) {
     let mut x = Connection::open();
     let (id, gc) = x.create_window(window.width as u16, window.height as u16, title);
     loop {
+        let mut exposed = false;
         let redraw = match x.next_event() {
-            Event::Expose => true,
+            Event::Expose => {
+                exposed = true;
+                true
+            }
             Event::Press { x: px, y: py } => {
                 window.click(point(int_f32(px as i64), int_f32(py as i64)));
                 true
@@ -231,8 +239,28 @@ pub fn run<V: Render>(mut window: Window<V>, title: &str) {
             Event::Other => false,
         };
         if redraw {
-            let canvas = window.draw();
-            x.put_image(id, gc, &canvas);
+            // An expose repaints everything; input repaints only what changed.
+            if exposed {
+                window.redraw();
+            } else {
+                window.draw();
+            }
+            let (w, h) = (window.width, window.height);
+            let regions: Vec<(usize, usize, usize, usize)> = window
+                .damage
+                .iter()
+                .map(|r| {
+                    let x0 = floor_i32(r.left()).max(0).min(w as i32) as usize;
+                    let y0 = floor_i32(r.top()).max(0).min(h as i32) as usize;
+                    let x1 = ceil_i32(r.right()).max(0).min(w as i32) as usize;
+                    let y1 = ceil_i32(r.bottom()).max(0).min(h as i32) as usize;
+                    (x0, y0, x1, y1)
+                })
+                .collect();
+            let canvas = window.draw_cached();
+            for (x0, y0, x1, y1) in regions {
+                x.put_image(id, gc, canvas, x0, y0, x1, y1);
+            }
         }
     }
 }

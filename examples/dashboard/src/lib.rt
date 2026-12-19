@@ -42,7 +42,7 @@ impl Dashboard {
             tasks: vec![
                 Task { title: "Flexbox layout engine", detail: "Rows, columns, gaps, grow, alignment", done: true },
                 Task { title: "SDF rasterizer", detail: "Antialiased rounded quads, borders, shadows", done: true },
-                Task { title: "Glyph atlas text", detail: "Inter, baked into plain Rattle source", done: true },
+                Task { title: "Glyph atlas text", detail: "Inter atlas, read from a file at startup", done: true },
                 Task { title: "X11 over the wire", detail: "No Xlib: the protocol is spoken directly", done: false },
                 Task { title: "Contracts on layout", detail: "Prove children stay inside their parent", done: false },
             ],

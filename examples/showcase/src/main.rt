@@ -2,24 +2,28 @@
 
 //! Renders the dashboard to PNG files, with scripted input in between.
 //!
-//!     showcase [OUT_DIR]
+//!     showcase [OUT_DIR] [FONT_ATLAS]
+//!
+//! The atlas defaults to `assets/inter.rpfont`, from the repository's root.
 
 #![dialect(Rust)]
 
 use dashboard::Dashboard;
+use rpui::text::Fonts;
 use rpui::{point, rgb, Window};
 
 // Rattle's bootstrap compiler wants `main` to give an exit code.
 fn main() -> std::process::ExitCode {
     let out = std::env::args().nth(1).unwrap_or(".".to_string());
-    let mut window = Window::new(Dashboard::new(), 1200, 700, rgb(0xf8fafc));
+    let font = std::env::args().nth(2).unwrap_or("assets/inter.rpfont".to_string());
+    let mut window = Window::new(Dashboard::new(), 1200, 700, rgb(0xf8fafc), Fonts::load(&font));
     window.save_png(&format!("{}/01-overview.png", out));
     println!("wrote 01-overview.png");
 
     // Hover a milestone, then click it and a few more controls, as a user would.
     window.mouse_move(point(500.0, 420.0));
     window.save_png(&format!("{}/02-hover.png", out));
-    println!("wrote 02-hover.png");
+    println!("wrote 02-hover.png, repainting {} region(s)", window.damage.len());
 
     window.draw();
     window.click(point(500.0, 420.0));
@@ -31,6 +35,6 @@ fn main() -> std::process::ExitCode {
     window.click(point(110.0, 160.0));
     window.mouse_move(point(1108.0, 375.0));
     window.save_png(&format!("{}/03-after-clicks.png", out));
-    println!("wrote 03-after-clicks.png");
+    println!("wrote 03-after-clicks.png, repainting {} region(s)", window.damage.len());
     std::process::ExitCode::SUCCESS
 }
