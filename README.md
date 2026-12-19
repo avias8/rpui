@@ -57,7 +57,7 @@ fn main() {
 
 ## Building
 
-RPUI is two Rattle crates: `rpui` (the library) and `showcase` (the demo). Both use Rattle's Rust dialect (`#![dialect(Rust)]`), so Rattle proves them memory safe but they carry no functional contracts yet.
+RPUI is a library crate, `rpui`, plus `rpui_x11` and the examples. They're written in Rattle's Rust dialect (`#![dialect(Rust)]`), where a proved build would show memory safety without contracts. So far every build uses `--unproved`, so nothing about RPUI is proved yet, not even memory safety.
 
 ```sh
 git clone --depth 1 https://github.com/anthropics/rattle ../rattle
@@ -82,8 +82,10 @@ Every frame re-runs `render()` and layout, but only repaints what changed. `Scen
 |---|---|
 | First version: full repaint of every frame, float blending | 34.8 s |
 | Layout cache, partial repaint, solid interiors, integer blending | 2.5 s |
+| The same code, built by the full Rattle compiler | 0.06 s |
+| The same code, full compiler with `-O3` | 0.04 s |
 
-Incremental frames are checked against full redraws, and they match pixel for pixel. The stage-0 backend does no optimization, so the full compiler's O3 output should be much faster again. SIMD rows (Rattle's `Simd<T, N>`) are next, but neither compiler available here could test them yet.
+With the full compiler and the prebuilt standard library, building the showcase takes 0.035 s (0.19 s with `-O3`), and the binary is 323 KB. The full-compiler numbers were measured on a Ryzen 9 5900X under WSL2, and the stage-0 numbers on a 4-core cloud VM. Every build produces byte-identical frames, and incremental frames match full redraws pixel for pixel. SIMD rows (Rattle's `Simd<T, N>`) are next, but neither compiler available here could test them yet.
 
 ## Status
 
@@ -92,7 +94,7 @@ This is a proof of concept, started the day after Rattle's release.
 - **Written in Rattle:** the library, the demo and every stage of the pipeline are Rattle source (`.rt` files).
 - **Compiled by Rattle:** yes. AnTT's stage-0 compiler takes `core`, `std`, `rpui`, `dashboard` and `showcase` to a 1.7 MB x86-64 executable with no stubbed functions. That backend has no integer/float casts, `floor`, `round` or `sqrt`, so [`num.rt`](crates/rpui/src/num.rt) builds them from plain float arithmetic. A full bootstrap of Rattle's optimizing compiler is running, which will make frames much faster and enable `examples/live`.
 - **X11:** `rpui_x11` speaks the protocol correctly when the same source is built with `rustc` and pointed at Xvfb. It hasn't been run as a Rattle binary yet, because stage 0 can't make TCP sockets.
-- **Proofs:** none yet. Natural first contracts are that layout keeps children inside their parent's content box and that the rasterizer never writes out of bounds, which would let the `.rt` modules move out of the Rust dialect.
+- **Proofs:** none yet. All builds so far are `--unproved`. The dashboard's counter is just demo state. Natural first contracts are that layout keeps children inside their parent's content box and that the rasterizer never writes out of bounds, which would let the `.rt` modules move out of the Rust dialect.
 
 Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), keyboard input and focus, scrolling and clipping, and incremental re-layout.
 

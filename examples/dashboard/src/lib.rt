@@ -28,7 +28,7 @@ struct Task {
 
 pub struct Dashboard {
     page: usize,
-    proofs: u32,
+    count: u32,
     tasks: Vec<Task>,
 }
 
@@ -38,7 +38,7 @@ impl Dashboard {
     pub fn new() -> Dashboard {
         Dashboard {
             page: 0,
-            proofs: 3,
+            count: 3,
             tasks: vec![
                 Task { title: "Flexbox layout engine", detail: "Rows, columns, gaps, grow, alignment", done: true },
                 Task { title: "SDF rasterizer", detail: "Antialiased rounded quads, borders, shadows", done: true },
@@ -141,17 +141,17 @@ fn counter(view: &Dashboard) -> Div<Dashboard> {
         .rounded(12.0)
         .border(1.0, rgb(SLATE_200))
         .shadow(rgba(0x0f172a14), 2.0, 8.0)
-        .child(text("Proved functions").semibold())
+        .child(text("Counter").semibold())
         .child(text("Click to change the view's state. render() runs again and the frame follows.").color(rgb(SLATE_500)).size(12.0))
         .child(
             div().flex_row().items_center().gap(12.0)
                 .child(button("-", false).on_click(|this: &mut Dashboard| {
-                    if this.proofs > 0 {
-                        this.proofs -= 1
+                    if this.count > 0 {
+                        this.count -= 1
                     }
                 }))
-                .child(div().w(64.0).items_center().child(text(format!("{}", view.proofs)).size(28.0)))
-                .child(button("+", false).on_click(|this: &mut Dashboard| this.proofs += 1))
+                .child(div().w(64.0).items_center().child(text(format!("{}", view.count)).size(28.0)))
+                .child(button("+", false).on_click(|this: &mut Dashboard| this.count += 1))
                 .child(div().flex_1())
                 .child(button("Verify all", true).on_click(|this: &mut Dashboard| {
                     for task in this.tasks.iter_mut() {
@@ -235,7 +235,7 @@ impl Render for Dashboard {
                 div().flex_row().gap(16.0)
                     .child(stat("Frame", "1200 \u{d7} 700".to_string(), "software rasterized", ACCENT))
                     .child(stat("Milestones", format!("{} / {}", done, self.tasks.len()), "click a row to toggle", GREEN))
-                    .child(stat("Proved", format!("{}", self.proofs), "functions with contracts", 0x6366f1)),
+                    .child(stat("Counter", format!("{}", self.count), "demo state, click + or -", 0x6366f1)),
             )
             .child(
                 div().flex_row().gap(16.0).flex_1()
