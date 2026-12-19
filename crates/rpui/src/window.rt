@@ -9,6 +9,7 @@ use crate::color::Rgba;
 use crate::element::{Div, Element, Handler};
 use crate::geometry::{px_bounds, Point};
 use crate::layout::{arrange, hit_test, Node};
+use crate::num::usize_f32;
 use crate::png;
 use crate::raster::Canvas;
 use crate::scene::Scene;
@@ -38,7 +39,7 @@ impl<V: Render> Window<V> {
     pub fn layout(&mut self) {
         let root: Element<V> = Element::Div(self.view.render());
         let mut handlers = Vec::new();
-        let bounds = px_bounds(0.0, 0.0, self.width as f32, self.height as f32);
+        let bounds = px_bounds(0.0, 0.0, usize_f32(self.width), usize_f32(self.height));
         let node = arrange(root, bounds, TextStyle::default(), &mut handlers);
         self.frame = Some((node, handlers));
     }

@@ -13,6 +13,7 @@ pub mod element;
 pub mod font_data;
 pub mod geometry;
 pub mod layout;
+pub mod num;
 pub mod png;
 pub mod raster;
 pub mod scene;

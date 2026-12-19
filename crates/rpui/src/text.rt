@@ -5,6 +5,7 @@
 #![dialect(Rust)]
 
 use crate::font_data;
+use crate::num::int_f32;
 
 /// One glyph of the atlas. `advance` is in quarter pixels. `left` and `top`
 /// place the coverage box relative to the pen and the line's top.
@@ -70,7 +71,7 @@ impl FaceData {
     }
 
     pub fn line_height(&self) -> f32 {
-        (self.ascent + self.descent) as f32 * 1.15
+        int_f32((self.ascent + self.descent) as i64) * 1.15
     }
 
     pub fn width_of(&self, s: &str) -> f32 {
@@ -78,7 +79,7 @@ impl FaceData {
         for c in s.chars() {
             quarters += self.glyph(c).advance as u32;
         }
-        quarters as f32 / 4.0
+        int_f32(quarters as i64) / 4.0
     }
 
     /// Breaks text into lines no wider than `max_width`, at spaces.

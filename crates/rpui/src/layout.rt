@@ -8,6 +8,7 @@
 
 use crate::element::{Element, Handler};
 use crate::geometry::{max, px_bounds, size, Bounds, Size};
+use crate::num::{ceil, usize_f32};
 use crate::style::{Align, Direction, Justify, Length, Style, TextStyle};
 use crate::text::{face, FaceData};
 
@@ -75,7 +76,7 @@ pub fn measure<V>(element: &Element<V>, max_width: Option<f32>, inherited: TextS
             for line in &lines {
                 widest = max(widest, f.width_of(line));
             }
-            size(widest.ceil(), f.line_height() * lines.len() as f32)
+            size(ceil(widest), f.line_height() * usize_f32(lines.len()))
         }
         Element::Div(d) => {
             let style = &d.style;
@@ -85,7 +86,7 @@ pub fn measure<V>(element: &Element<V>, max_width: Option<f32>, inherited: TextS
                 Some(w) => Some(max(w - style.padding.horizontal(), 0.0)),
                 None => None,
             };
-            let gaps = style.gap * (d.children.len() as f32 - 1.0).max(0.0);
+            let gaps = style.gap * max(usize_f32(d.children.len()) - 1.0, 0.0);
             let mut main: f32 = 0.0;
             let mut cross: f32 = 0.0;
             for child in &d.children {
@@ -132,7 +133,7 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, han
             let content = bounds.inset(style.padding);
             let direction = style.direction;
             let count = d.children.len();
-            let gaps = style.gap * (count as f32 - 1.0).max(0.0);
+            let gaps = style.gap * max(usize_f32(count) - 1.0, 0.0);
             let available_main = main_of(direction, content.size);
             let available_cross = cross_of(direction, content.size);
 
@@ -182,7 +183,7 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, han
                     Justify::End => cursor = free,
                     Justify::SpaceBetween => {
                         if count > 1 {
-                            spacing = style.gap + free / (count as f32 - 1.0);
+                            spacing = style.gap + free / (usize_f32(count) - 1.0);
                         }
                     }
                 }

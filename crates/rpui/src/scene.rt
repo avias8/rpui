@@ -6,7 +6,8 @@
 #![dialect(Rust)]
 
 use crate::color::Rgba;
-use crate::geometry::{Bounds, Point};
+use crate::geometry::{min, Bounds, Point};
+use crate::num::int_f32;
 use crate::layout::{Node, NodeKind};
 use crate::text::FaceData;
 
@@ -50,7 +51,7 @@ impl Scene {
                     Some(p) => node.bounds.contains(p),
                     None => false,
                 };
-                let radius = style.corner_radius.min(node.bounds.size.width / 2.0).min(node.bounds.size.height / 2.0);
+                let radius = min(style.corner_radius, min(node.bounds.size.width / 2.0, node.bounds.size.height / 2.0));
                 if let Some(shadow) = style.shadow {
                     self.primitives.push(Primitive::Shadow {
                         bounds: node.bounds.translate(0.0, shadow.offset_y),
@@ -84,7 +85,7 @@ impl Scene {
                 let mut y = node.bounds.top();
                 for line in lines {
                     self.primitives.push(Primitive::Glyphs {
-                        origin: Point { x: node.bounds.left(), y: y + (face.line_height() - (face.ascent + face.descent) as f32) / 2.0 },
+                        origin: Point { x: node.bounds.left(), y: y + (face.line_height() - int_f32((face.ascent + face.descent) as i64)) / 2.0 },
                         text: line.clone(),
                         face: *face,
                         color: style.color,

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Number conversions and rounding, built from plain float arithmetic and
+//! comparisons. Rattle's bootstrap backend compiles `+ - * /` and comparisons on
+//! floats, but not casts between integers and floats, `floor`, `round` or
+//! `sqrt`, so RPUI does those here and works with both compilers.
+
+#![dialect(Rust)]
+
+/// The float nearest to `n`, exactly for |n| < 2^24.
+pub fn int_f32(n: i64) -> f32 {
+    let negative = n < 0;
+    let mut m: u64 = if negative { (-(n + 1)) as u64 + 1 } else { n as u64 };
+    let mut result = 0.0f32;
+    let mut power = 1.0f32;
+    while m > 0 {
+        if m & 1 == 1 {
+            result += power;
+        }
+        power = power * 2.0;
+        m >>= 1;
+    }
+    if negative { -result } else { result }
+}
+
+pub fn usize_f32(n: usize) -> f32 {
+    int_f32(n as i64)
+}
+
+/// The largest integer at most `v`, for |v| < 2^24. A NaN gives 0.
+pub fn floor_i32(v: f32) -> i32 {
+    if !(v == v) {
+        return 0;
+    }
+    let negative = v < 0.0;
+    let a = if negative { -v } else { v };
+    let mut k: i32 = 0;
+    let mut kf = 0.0f32;
+    let mut bit: i32 = 1 << 23;
+    let mut bitf = 8388608.0f32;
+    while bit > 0 {
+        if kf + bitf <= a {
+            k += bit;
+            kf += bitf;
+        }
+        bit >>= 1;
+        bitf = bitf * 0.5;
+    }
+    if negative {
+        if kf == a { -k } else { -k - 1 }
+    } else {
+        k
+    }
+}
+
+pub fn ceil_i32(v: f32) -> i32 {
+    -floor_i32(-v)
+}
+
+pub fn round_i32(v: f32) -> i32 {
+    floor_i32(v + 0.5)
+}
+
+pub fn floor(v: f32) -> f32 {
+    int_f32(floor_i32(v) as i64)
+}
+
+pub fn ceil(v: f32) -> f32 {
+    int_f32(ceil_i32(v) as i64)
+}
+
+pub fn round(v: f32) -> f32 {
+    int_f32(round_i32(v) as i64)
+}
+
+pub fn abs(v: f32) -> f32 {
+    if v < 0.0 { -v } else { v }
+}
+
+/// The square root, by Newton's method from a power of two above it.
+pub fn sqrt(v: f32) -> f32 {
+    if !(v > 0.0) {
+        return 0.0;
+    }
+    let mut x = 1.0f32;
+    while x * x < v {
+        x = x * 2.0;
+    }
+    let mut i = 0;
+    while i < 6 {
+        x = 0.5 * (x + v / x);
+        i += 1;
+    }
+    x
+}
+
+/// A channel in 0..=1 as a byte, rounded to nearest.
+pub fn unit_byte(v: f32) -> u8 {
+    let t = if v < 0.0 { 0.0 } else if v > 1.0 { 255.0 } else { v * 255.0 };
+    let t = t + 0.5;
+    let mut k: u32 = 0;
+    let mut kf = 0.0f32;
+    let mut bit: u32 = 128;
+    let mut bitf = 128.0f32;
+    while bit > 0 {
+        if kf + bitf <= t && k + bit <= 255 {
+            k += bit;
+            kf += bitf;
+        }
+        bit >>= 1;
+        bitf = bitf * 0.5;
+    }
+    k as u8
+}

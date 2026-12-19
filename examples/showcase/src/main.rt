@@ -198,7 +198,7 @@ fn task_list(view: &Dashboard) -> Div<Dashboard> {
             );
         list = list.child(row);
     }
-    let fraction = done as f32 / total as f32;
+    let fraction = rpui::num::usize_f32(done) / rpui::num::usize_f32(total);
     div()
         .flex_col()
         .gap(14.0)

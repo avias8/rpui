@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 
 use crate::geometry::point;
+use crate::num::int_f32;
 use crate::window::{Render, Window};
 
 pub struct Connection {
@@ -213,11 +214,11 @@ pub fn run<V: Render>(mut window: Window<V>, title: &str) {
         let redraw = match x.next_event() {
             Event::Expose => true,
             Event::Press { x: px, y: py } => {
-                window.click(point(px as f32, py as f32));
+                window.click(point(int_f32(px as i64), int_f32(py as i64)));
                 true
             }
             Event::Motion { x: px, y: py } => {
-                window.mouse_move(point(px as f32, py as f32));
+                window.mouse_move(point(int_f32(px as i64), int_f32(py as i64)));
                 true
             }
             Event::Key { code } => {
