@@ -23,7 +23,7 @@ These frames were rendered and written to disk by a **Rattle-compiled binary**. 
 
 ![Overview](docs/screenshots/01-overview.png)
 
-After scripted clicks (toggling a milestone, `+` twice, switching to the Elements page) with the pointer hovering "Verify all":
+After scripted clicks (toggling a milestone, `+` twice, switching to the Elements page) with the pointer hovering "Mark all done":
 
 ![After clicks](docs/screenshots/03-after-clicks.png)
 

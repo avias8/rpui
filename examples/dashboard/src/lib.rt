@@ -153,7 +153,7 @@ fn counter(view: &Dashboard) -> Div<Dashboard> {
                 .child(div().w(64.0).items_center().child(text(format!("{}", view.count)).size(28.0)))
                 .child(button("+", false).on_click(|this: &mut Dashboard| this.count += 1))
                 .child(div().flex_1())
-                .child(button("Verify all", true).on_click(|this: &mut Dashboard| {
+                .child(button("Mark all done", true).on_click(|this: &mut Dashboard| {
                     for task in this.tasks.iter_mut() {
                         task.done = true;
                     }
