@@ -257,12 +257,13 @@ impl Render for Dashboard {
     }
 }
 
-fn main() {
+// Rattle's bootstrap compiler wants `main` to give an exit code.
+fn main() -> std::process::ExitCode {
     let mode = std::env::args().nth(1).unwrap_or("png".to_string());
     let window = Window::new(Dashboard::new(), 1200, 700, rgb(SLATE_50));
     if mode == "x11" {
         rpui::x11::run(window, "RPUI showcase");
-        return;
+        return std::process::ExitCode::SUCCESS;
     }
     let out = std::env::args().nth(2).unwrap_or(".".to_string());
     let mut window = window;
@@ -285,4 +286,5 @@ fn main() {
     window.mouse_move(point(1108.0, 375.0));
     window.save_png(&format!("{}/03-after-clicks.png", out));
     println!("wrote 03-after-clicks.png");
+    std::process::ExitCode::SUCCESS
 }

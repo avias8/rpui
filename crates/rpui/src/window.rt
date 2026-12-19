@@ -16,7 +16,7 @@ use crate::style::TextStyle;
 
 /// State that can draw itself. `render` runs every frame, so the UI is always
 /// a function of the state, and handlers change the state with `&mut Self`.
-pub trait Render: Sized {
+pub trait Render {
     fn render(&mut self) -> Div<Self>;
 }
 
