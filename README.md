@@ -15,11 +15,11 @@ Rattle has no C graphics stack on its only target (static x86-64 Linux, no glibc
 | Text | [`text.rt`](crates/rpui/src/text.rt) | Glyphs from Inter, baked into a plain Rattle source file (no `include_bytes!` in Rattle), with measuring and wrapping |
 | PNG | [`png.rt`](crates/rpui/src/png.rt) | A PNG encoder with its own CRC-32, Adler-32 and stored deflate blocks |
 | Window | [`window.rt`](crates/rpui/src/window.rt) | Owns the view, draws frames and routes clicks back to the handler that rendered them |
-| X11 | [`x11.rt`](crates/rpui/src/x11.rt) | A live window that speaks the X11 wire protocol over TCP directly, with no Xlib or XCB |
+| X11 | [`rpui_x11`](crates/rpui_x11/src/lib.rt) | A live window that speaks the X11 wire protocol over TCP directly, with no Xlib or XCB |
 
 ## Screenshots
 
-The showcase in [`examples/showcase`](examples/showcase/src/main.rt) is a small dashboard. A single `Dashboard` struct drives the whole UI, and clicks change it through `&mut Self` handlers.
+These frames were rendered and written to disk by a **Rattle-compiled binary**. The dashboard view is in [`examples/dashboard`](examples/dashboard/src/lib.rt), and [`examples/showcase`](examples/showcase/src/main.rt) drives it. A single `Dashboard` struct holds all the UI state, and clicks change it through `&mut Self` handlers.
 
 ![Overview](docs/screenshots/01-overview.png)
 
@@ -27,7 +27,7 @@ After scripted clicks (toggling a milestone, `+` twice, switching to the Element
 
 ![After clicks](docs/screenshots/03-after-clicks.png)
 
-> **How these were rendered:** these frames come from the showcase's own `png` mode. They were produced while Rattle's toolchain was still bootstrapping, by compiling the same source files with `rustc` as a cross-check (Rattle's Rust dialect is source-compatible for this code). Frames rendered by the Rattle-compiled binary will replace them as soon as that build finishes. See [Status](#status).
+> **How these were made:** `showcase` was compiled by Rattle's AnTT-hosted bootstrap compiler, which uses the reference front end and the verified stage-0 backend (see [Building](#building)). Running it takes about 35 seconds: it lays out and rasterizes each frame, injects the hover and clicks, and encodes the PNGs with RPUI's own encoder. The files in `docs/screenshots` are its output, byte for byte, which is why they're uncompressed. The same source built with `rustc` gives pixel-identical frames.
 
 ## The API
 
@@ -61,16 +61,16 @@ RPUI is two Rattle crates: `rpui` (the library) and `showcase` (the demo). Both 
 ```sh
 git clone --depth 1 https://github.com/anthropics/rattle ../rattle
 scripts/build.sh ../rattle            # writes build/showcase
-build/showcase png docs/screenshots   # renders three frames as PNG
+build/showcase docs/screenshots       # renders three frames as PNG
 ```
 
 `scripts/build.sh` uses Rattle's full compiler if you've bootstrapped it (`rattle/build/rattle`, which takes 4-6 hours on 12 cores and 32 GiB). Otherwise, it builds AnTT with Cargo and has AnTT run Rattle's reference front end and its verified bootstrap backend ([`reference/stage0`](https://github.com/anthropics/rattle/tree/main/rattle/reference)). That route needs no prebuilt Rattle, about 16 GiB of RAM and around an hour on 4 cores.
 
-To open a live window, start an X server that listens on TCP and run the X11 mode:
+The live window is in [`examples/live`](examples/live/src/main.rt), which uses the `rpui_x11` crate. The stage-0 backend doesn't lower socket system calls, so this example needs the full compiler. Start an X server that listens on TCP, then run it:
 
 ```sh
 Xvfb :1 -screen 0 1280x800x24 -listen tcp -ac &   # or any X server with TCP enabled
-DISPLAY=:1 build/showcase x11                     # q or Escape quits
+DISPLAY=:1 live                                   # q or Escape quits
 ```
 
 ## Status
@@ -78,7 +78,8 @@ DISPLAY=:1 build/showcase x11                     # q or Escape quits
 This is a proof of concept, started the day after Rattle's release.
 
 - **Written in Rattle:** the library, the demo and every stage of the pipeline are Rattle source (`.rt` files).
-- **Compiling with Rattle:** in progress. AnTT's stage-0 compiler parses, resolves and translates all of `core`, `std`, `rpui` and `showcase` to MIR. The final link currently stops on an item of `core` that the reference front end doesn't lower yet, and a full bootstrap of the optimizing compiler is running. This README will be updated with Rattle-rendered frames as soon as one route produces a binary.
+- **Compiled by Rattle:** yes. AnTT's stage-0 compiler takes `core`, `std`, `rpui`, `dashboard` and `showcase` to a 1.7 MB x86-64 executable with no stubbed functions. That backend has no integer/float casts, `floor`, `round` or `sqrt`, so [`num.rt`](crates/rpui/src/num.rt) builds them from plain float arithmetic. A full bootstrap of Rattle's optimizing compiler is running, which will make frames much faster and enable `examples/live`.
+- **X11:** `rpui_x11` speaks the protocol correctly when the same source is built with `rustc` and pointed at Xvfb. It hasn't been run as a Rattle binary yet, because stage 0 can't make TCP sockets.
 - **Proofs:** none yet. Natural first contracts are that layout keeps children inside their parent's content box and that the rasterizer never writes out of bounds, which would let the `.rt` modules move out of the Rust dialect.
 
 Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), keyboard input and focus, scrolling and clipping, and incremental re-layout.

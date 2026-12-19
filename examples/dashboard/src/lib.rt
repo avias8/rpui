@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The RPUI showcase's view: a small project dashboard with a sidebar, a
+//! counter and a checklist, all driven by one struct. `showcase` renders it to
+//! PNG files and `live` opens it in an X11 window.
+
+#![dialect(Rust)]
+
+use rpui::*;
+
+const SLATE_50: u32 = 0xf8fafc;
+const SLATE_100: u32 = 0xf1f5f9;
+const SLATE_200: u32 = 0xe2e8f0;
+const SLATE_400: u32 = 0x94a3b8;
+const SLATE_500: u32 = 0x64748b;
+const SLATE_700: u32 = 0x334155;
+const SLATE_800: u32 = 0x1e293b;
+const SLATE_900: u32 = 0x0f172a;
+const ACCENT: u32 = 0xd97757;
+const ACCENT_DARK: u32 = 0xc15f3c;
+const GREEN: u32 = 0x16a34a;
+
+struct Task {
+    title: &'static str,
+    detail: &'static str,
+    done: bool,
+}
+
+pub struct Dashboard {
+    page: usize,
+    proofs: u32,
+    tasks: Vec<Task>,
+}
+
+const PAGES: [&str; 4] = ["Overview", "Elements", "Layout", "Proofs"];
+
+impl Dashboard {
+    pub fn new() -> Dashboard {
+        Dashboard {
+            page: 0,
+            proofs: 3,
+            tasks: vec![
+                Task { title: "Flexbox layout engine", detail: "Rows, columns, gaps, grow, alignment", done: true },
+                Task { title: "SDF rasterizer", detail: "Antialiased rounded quads, borders, shadows", done: true },
+                Task { title: "Glyph atlas text", detail: "Inter, baked into plain Rattle source", done: true },
+                Task { title: "X11 over the wire", detail: "No Xlib: the protocol is spoken directly", done: false },
+                Task { title: "Contracts on layout", detail: "Prove children stay inside their parent", done: false },
+            ],
+        }
+    }
+
+    fn completed(&self) -> usize {
+        self.tasks.iter().filter(|t| t.done).count()
+    }
+}
+
+fn nav_item(index: usize, label: &'static str, active: bool) -> Div<Dashboard> {
+    let item = div()
+        .flex_row()
+        .items_center()
+        .gap(10.0)
+        .px(12.0)
+        .py(8.0)
+        .rounded(8.0)
+        .on_click(move |this: &mut Dashboard| this.page = index);
+    let dot = div().size(8.0).rounded_full();
+    if active {
+        item.bg(rgba(0xffffff1f)).text_color(rgb(0xffffff)).font_medium()
+            .child(dot.bg(rgb(ACCENT)))
+            .child(text(label))
+    } else {
+        item.text_color(rgb(SLATE_400)).hover_bg(rgba(0xffffff12))
+            .child(dot.bg(rgb(SLATE_700)))
+            .child(text(label))
+    }
+}
+
+fn sidebar(view: &Dashboard) -> Div<Dashboard> {
+    let mut nav = div().flex_col().gap(4.0);
+    for (i, label) in PAGES.iter().enumerate() {
+        nav = nav.child(nav_item(i, label, view.page == i));
+    }
+    div()
+        .w(220.0)
+        .h_full()
+        .flex_col()
+        .gap(28.0)
+        .p(20.0)
+        .gradient(rgb(SLATE_900), rgb(0x111827))
+        .child(
+            div().flex_row().items_center().gap(10.0)
+                .child(div().size(30.0).rounded(8.0).gradient(rgb(0xe8946f), rgb(ACCENT_DARK))
+                    .items_center().justify_center()
+                    .child(text("R").color(rgb(0xffffff)).semibold()))
+                .child(div().flex_col()
+                    .child(text("RPUI").color(rgb(0xffffff)).size(18.0))
+                    .child(text("Rattle UI toolkit").color(rgb(SLATE_400)).size(12.0))),
+        )
+        .child(nav)
+        .child(div().flex_1())
+        .child(
+            div().p(12.0).rounded(10.0).bg(rgba(0xffffff0d)).border(1.0, rgba(0xffffff1a)).flex_col().gap(4.0)
+                .child(text("Rendered by a Rattle binary").color(rgb(0xffffff)).size(12.0))
+                .child(text("No GPU, no C, no Xlib.").color(rgb(SLATE_400)).size(12.0)),
+        )
+}
+
+fn stat(label: &'static str, value: String, note: &'static str, tint: u32) -> Div<Dashboard> {
+    div()
+        .flex_1()
+        .flex_col()
+        .gap(6.0)
+        .p(16.0)
+        .bg(rgb(0xffffff))
+        .rounded(12.0)
+        .border(1.0, rgb(SLATE_200))
+        .shadow(rgba(0x0f172a14), 2.0, 8.0)
+        .child(text(label).color(rgb(SLATE_500)).size(12.0))
+        .child(text(value).color(rgb(SLATE_900)).size(28.0))
+        .child(div().flex_row().items_center().gap(6.0)
+            .child(div().size(6.0).rounded_full().bg(rgb(tint)))
+            .child(text(note).color(rgb(SLATE_500)).size(12.0)))
+}
+
+fn button(label: &'static str, primary: bool) -> Div<Dashboard> {
+    let b = div().px(14.0).py(8.0).rounded(8.0).items_center().font_medium().child(text(label));
+    if primary {
+        b.gradient(rgb(0xe08563), rgb(ACCENT_DARK)).text_color(rgb(0xffffff))
+            .shadow(rgba(0xc15f3c40), 2.0, 6.0).hover_bg(rgb(ACCENT_DARK))
+    } else {
+        b.bg(rgb(0xffffff)).border(1.0, rgb(SLATE_200)).text_color(rgb(SLATE_700)).hover_bg(rgb(SLATE_100))
+    }
+}
+
+fn counter(view: &Dashboard) -> Div<Dashboard> {
+    div()
+        .flex_col()
+        .gap(14.0)
+        .p(20.0)
+        .bg(rgb(0xffffff))
+        .rounded(12.0)
+        .border(1.0, rgb(SLATE_200))
+        .shadow(rgba(0x0f172a14), 2.0, 8.0)
+        .child(text("Proved functions").semibold())
+        .child(text("Click to change the view's state. render() runs again and the frame follows.").color(rgb(SLATE_500)).size(12.0))
+        .child(
+            div().flex_row().items_center().gap(12.0)
+                .child(button("-", false).on_click(|this: &mut Dashboard| {
+                    if this.proofs > 0 {
+                        this.proofs -= 1
+                    }
+                }))
+                .child(div().w(64.0).items_center().child(text(format!("{}", view.proofs)).size(28.0)))
+                .child(button("+", false).on_click(|this: &mut Dashboard| this.proofs += 1))
+                .child(div().flex_1())
+                .child(button("Verify all", true).on_click(|this: &mut Dashboard| {
+                    for task in this.tasks.iter_mut() {
+                        task.done = true;
+                    }
+                })),
+        )
+}
+
+fn checkbox(done: bool) -> Div<Dashboard> {
+    let b = div().size(18.0).rounded(5.0).items_center().justify_center();
+    if done {
+        b.bg(rgb(GREEN)).child(text("\u{2713}").color(rgb(0xffffff)).size(12.0).semibold())
+    } else {
+        b.bg(rgb(0xffffff)).border(1.5, rgb(SLATE_400))
+    }
+}
+
+fn task_list(view: &Dashboard) -> Div<Dashboard> {
+    let done = view.completed();
+    let total = view.tasks.len();
+    let mut list = div().flex_col().gap(2.0);
+    for (i, task) in view.tasks.iter().enumerate() {
+        let row = div()
+            .flex_row()
+            .items_center()
+            .gap(12.0)
+            .px(10.0)
+            .py(9.0)
+            .rounded(8.0)
+            .hover_bg(rgb(SLATE_50))
+            .on_click(move |this: &mut Dashboard| this.tasks[i].done = !this.tasks[i].done)
+            .child(checkbox(task.done))
+            .child(div().flex_col().flex_1().gap(2.0)
+                .child(text(task.title).color(rgb(if task.done { SLATE_500 } else { SLATE_900 })).weight(FontWeight::Medium))
+                .child(text(task.detail).color(rgb(SLATE_400)).size(12.0)))
+            .child(
+                div().px(8.0).py(2.0).rounded_full()
+                    .bg(rgb(if task.done { 0xdcfce7 } else { 0xfef3c7 }))
+                    .child(text(if task.done { "done" } else { "open" })
+                        .color(rgb(if task.done { 0x15803d } else { 0xb45309 })).size(12.0)),
+            );
+        list = list.child(row);
+    }
+    let fraction = rpui::num::usize_f32(done) / rpui::num::usize_f32(total);
+    div()
+        .flex_col()
+        .gap(14.0)
+        .p(20.0)
+        .bg(rgb(0xffffff))
+        .rounded(12.0)
+        .border(1.0, rgb(SLATE_200))
+        .shadow(rgba(0x0f172a14), 2.0, 8.0)
+        .child(div().flex_row().items_center().justify_between()
+            .child(text("Milestones").semibold())
+            .child(text(format!("{} of {} done", done, total)).color(rgb(SLATE_500)).size(12.0)))
+        .child(div().h(8.0).rounded_full().bg(rgb(SLATE_100)).flex_row()
+            .child(div().w_frac(fraction).h(8.0).rounded_full().gradient(rgb(0x4ade80), rgb(GREEN))))
+        .child(list)
+}
+
+impl Render for Dashboard {
+    fn render(&mut self) -> Div<Dashboard> {
+        let done = self.completed();
+        let main = div()
+            .flex_1()
+            .h_full()
+            .flex_col()
+            .gap(20.0)
+            .p(28.0)
+            .child(
+                div().flex_row().items_center().justify_between()
+                    .child(div().flex_col().gap(4.0)
+                        .child(text(PAGES[self.page]).size(28.0).color(rgb(SLATE_900)))
+                        .child(text("A GPUI-style toolkit, written from the ground up in Rattle").color(rgb(SLATE_500))))
+                    .child(div().flex_row().gap(8.0)
+                        .child(button("Docs", false))
+                        .child(button("New window", true))),
+            )
+            .child(
+                div().flex_row().gap(16.0)
+                    .child(stat("Frame", "1200 \u{d7} 700".to_string(), "software rasterized", ACCENT))
+                    .child(stat("Milestones", format!("{} / {}", done, self.tasks.len()), "click a row to toggle", GREEN))
+                    .child(stat("Proved", format!("{}", self.proofs), "functions with contracts", 0x6366f1)),
+            )
+            .child(
+                div().flex_row().gap(16.0).flex_1()
+                    .child(div().flex_1().flex_col().gap(16.0).child(task_list(self)))
+                    .child(div().w(340.0).flex_col().gap(16.0)
+                        .child(counter(self))
+                        .child(
+                            div().flex_col().gap(8.0).p(20.0).rounded(12.0)
+                                .gradient(rgb(SLATE_800), rgb(SLATE_900))
+                                .child(text("fn render(&mut self) -> Div<Self>").color(rgb(0xfbbf24)).size(12.0))
+                                .child(text("div().flex_row().gap(8.0)").color(rgb(SLATE_200)).size(12.0))
+                                .child(text("  .child(text(\"Hello, Rattle\"))").color(rgb(SLATE_200)).size(12.0))
+                                .child(text("  .on_click(|this| this.n += 1)").color(rgb(SLATE_200)).size(12.0)),
+                        )),
+            );
+        div().flex_row().w_full().h_full().bg(rgb(SLATE_50)).child(sidebar(self)).child(main)
+    }
+}

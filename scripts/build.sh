@@ -9,7 +9,8 @@
 # full compiler (rattle/build/rattle, from ./bootstrap.sh) exists, it is used.
 # Otherwise AnTT runs Rattle's reference front end and its verified bootstrap
 # backend (reference/stage0), which needs only Cargo and about an hour.
-# Both are unproved builds: RPUI has no contracts yet.
+# Both are unproved builds: RPUI has no contracts yet. The X11 example
+# (examples/live) needs the full compiler, since stage 0 doesn't lower sockets.
 
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,7 +27,8 @@ if [ -x build/rattle ]; then
     --library-crates $libs \
     $(for c in core os access heap global alloc std; do echo $c=bazel-bin/library/$c/$c.rti; done) \
     rpui="$here/crates/rpui/src/lib.rt",core,std \
-    showcase="$here/examples/showcase/src/main.rt",core,std,rpui
+    dashboard="$here/examples/dashboard/src/lib.rt",core,std,rpui \
+    showcase="$here/examples/showcase/src/main.rt",core,std,rpui,dashboard
   exit
 fi
 
@@ -38,7 +40,8 @@ mkdir -p "$work"
     echo "$(name "$crate") $PWD/$(root "$crate")" $(for d in $(dependencies "$crate"); do name "$d"; done)
   done
   echo "rpui $here/crates/rpui/src/lib.rt core std"
-  echo "showcase $here/examples/showcase/src/main.rt core std rpui"
+  echo "dashboard $here/examples/dashboard/src/lib.rt core std rpui"
+  echo "showcase $here/examples/showcase/src/main.rt core std rpui dashboard"
 } > "$work/showcase.crates"
 
 ANTT=$PWD/build/cargo/release/antt ANTT_CACHE_DIR=$work/antt-cache WORK=$work/work \

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Opens the dashboard in a live X11 window on $DISPLAY, over TCP.
+//!
+//!     Xvfb :1 -listen tcp -ac &
+//!     DISPLAY=:1 live            # q or Escape quits
+
+#![dialect(Rust)]
+
+use dashboard::Dashboard;
+use rpui::{rgb, Window};
+
+fn main() -> std::process::ExitCode {
+    rpui_x11::run(Window::new(Dashboard::new(), 1200, 700, rgb(0xf8fafc)), "RPUI showcase");
+    std::process::ExitCode::SUCCESS
+}
