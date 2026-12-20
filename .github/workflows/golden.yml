@@ -1,0 +1,27 @@
+name: golden tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rattle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the prebuilt Rattle toolchain
+        run: scripts/fetch-toolchain.sh
+      - name: Build the showcase and the live example with Rattle
+        run: scripts/build.sh build/toolchain
+      - name: Compare every frame with docs/screenshots
+        run: scripts/test.sh build/showcase
+      - name: Render the frames for inspection
+        if: failure()
+        run: mkdir -p build/frames && build/showcase build/frames assets/inter.rpfont
+      - name: Upload frames on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames
+          path: build/frames

@@ -1,5 +1,7 @@
 # RPUI
 
+[![golden tests](https://github.com/avias8/rpui/actions/workflows/golden.yml/badge.svg)](https://github.com/avias8/rpui/actions/workflows/golden.yml)
+
 **A GPUI-style UI toolkit written from the ground up in [Rattle](https://github.com/anthropics/rattle).**
 
 Anthropic released Rattle on December 18, 2026. It's a Rust-like systems language whose programs can carry proofs that are checked all the way down to machine code. RPUI is an early, open-source attempt to give Rattle a native UI layer in the style of [GPUI](https://www.gpui.rs/): views are plain state, `render()` builds an element tree every frame, and fluent builders style it.
@@ -100,20 +102,31 @@ impl Render for Form {
 
 RPUI is a library crate, `rpui`, plus `rpui_x11` and the examples. They're written in Rattle's Rust dialect (`#![dialect(Rust)]`), where a proved build would show memory safety without contracts. So far every build uses `--unproved`, so nothing about RPUI is proved yet, not even memory safety.
 
+The quickest way is the [prebuilt Rattle toolchain](https://github.com/avias8/rpui/releases/tag/rattle-toolchain-3237c14) (x86-64 Linux with AVX2). It's an unofficial build of Rattle commit `3237c14`, unmodified, and the release notes say what trusting it means. With it, both examples build in about a second:
+
 ```sh
-git clone --depth 1 https://github.com/anthropics/rattle ../rattle
-scripts/build.sh ../rattle            # writes build/showcase
-build/showcase docs/screenshots       # run from the repo root, so it finds assets/inter.rpfont
+scripts/fetch-toolchain.sh            # downloads it to build/toolchain and checks its SHA-256
+scripts/build.sh build/toolchain      # writes build/showcase and build/live
 scripts/test.sh                       # golden tests: each frame must match docs/screenshots byte for byte
+build/showcase /tmp/frames            # or write the frames somewhere; run from the repo root, so it finds assets/inter.rpfont
 ```
 
-`scripts/build.sh` uses Rattle's full compiler if you've bootstrapped it (`rattle/build/rattle`, which takes 4-6 hours on 12 cores and 32 GiB). Otherwise, it builds AnTT with Cargo and has AnTT run Rattle's reference front end and its verified bootstrap backend ([`reference/stage0`](https://github.com/anthropics/rattle/tree/main/rattle/reference)). That route needs no prebuilt Rattle, about 16 GiB of RAM and around an hour on 4 cores.
+CI runs the same steps on every push and pull request.
+
+To build without trusting a prebuilt compiler, pass a Rattle checkout instead:
+
+```sh
+git clone --depth 1 https://github.com/anthropics/rattle ../rattle
+scripts/build.sh ../rattle
+```
+
+With a checkout, `scripts/build.sh` uses Rattle's full compiler if you've bootstrapped it (`rattle/build/rattle`, which takes 4-6 hours on 12 cores and 32 GiB). Otherwise, it builds AnTT with Cargo and has AnTT run Rattle's reference front end and its verified bootstrap backend ([`reference/stage0`](https://github.com/anthropics/rattle/tree/main/rattle/reference)). That route needs no prebuilt Rattle, about 16 GiB of RAM and around an hour on 4 cores.
 
 The live window is in [`examples/live`](examples/live/src/main.rt), which uses the `rpui_x11` crate. The stage-0 backend doesn't lower socket system calls, so this example needs the full compiler. Start an X server that listens on TCP, then run it:
 
 ```sh
 Xvfb :1 -screen 0 1280x800x24 -listen tcp -ac &   # or any X server with TCP enabled
-DISPLAY=:1 live                                   # q or Escape quits
+DISPLAY=:1 build/live                             # Ctrl+Q quits
 ```
 
 ## Performance
@@ -139,7 +152,7 @@ This is a proof of concept, started the day after Rattle's release.
 - **Input:** clicks, the wheel, keys with Shift and Ctrl, focus with Tab and Escape, and resizes. There's no text selection, clipboard, IME or mouse drag yet, and only ASCII typing.
 - **Proofs:** none yet. All builds so far are `--unproved`. The dashboard's counter is just demo state. Natural first contracts are that layout keeps children inside their parent's content box and that the rasterizer never writes out of bounds, which would let the `.rt` modules move out of the Rust dialect.
 
-Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), text selection and the clipboard, horizontal scrolling, virtualized lists, animations and timers, and CI that runs the golden tests with a prebuilt toolchain.
+Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), text selection and the clipboard, horizontal scrolling, virtualized lists, and animations and timers.
 
 ## License
 
