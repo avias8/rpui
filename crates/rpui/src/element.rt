@@ -12,11 +12,15 @@
 
 use crate::color::Rgba;
 use crate::geometry::{Edges, Size};
+use crate::input::KeyEvent;
 use crate::style::{Align, Direction, Justify, Length, Shadow, Style};
 use crate::text::FontWeight;
 
 /// A click handler, which gets the view that rendered the element.
 pub type Handler<V> = Box<dyn Fn(&mut V)>;
+
+/// A key handler, which gets the view and the key.
+pub type KeyHandler<V> = Box<dyn Fn(&mut V, &KeyEvent)>;
 
 pub enum Element<V> {
     Div(Div<V>),
@@ -27,6 +31,10 @@ pub struct Div<V> {
     pub style: Style,
     pub children: Vec<Element<V>>,
     pub on_click: Option<Handler<V>>,
+    pub on_key: Option<KeyHandler<V>>,
+    /// Names the element across frames, for focus and scroll state.
+    pub id: Option<String>,
+    pub focusable: bool,
     /// The last measurement, for the width limit it was made with (-1 for
     /// none), so layout measures each element once per limit.
     pub measured: Option<(f32, Size)>,
@@ -41,7 +49,7 @@ pub struct Text {
 }
 
 pub fn div<V>() -> Div<V> {
-    Div { style: Style::new(), children: Vec::new(), on_click: None, measured: None }
+    Div { style: Style::new(), children: Vec::new(), on_click: None, on_key: None, id: None, focusable: false, measured: None }
 }
 
 pub fn text<S: Into<String>>(content: S) -> Text {
@@ -112,7 +120,42 @@ impl<V> Div<V> {
         self
     }
 
+    /// Calls `handler` with keys typed while this element, or one inside it,
+    /// has focus. The innermost handler on the focus path gets the key.
+    pub fn on_key<F: Fn(&mut V, &KeyEvent) + 'static>(mut self, handler: F) -> Div<V> {
+        self.on_key = Some(Box::new(handler));
+        self
+    }
+
+    /// Names the element, so the window can keep its focus and scroll state.
+    pub fn id<S: Into<String>>(mut self, id: S) -> Div<V> {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Lets a click or Tab focus the element. It needs an id.
+    pub fn focusable(mut self) -> Div<V> {
+        self.focusable = true;
+        self
+    }
+
     // Layout
+
+    pub fn flex_shrink_0(mut self) -> Div<V> {
+        self.style.flex_shrink = 0.0;
+        self
+    }
+
+    pub fn overflow_hidden(mut self) -> Div<V> {
+        self.style.overflow_hidden = true;
+        self
+    }
+
+    /// Scrolls the children vertically. Give the element an id.
+    pub fn overflow_y_scroll(mut self) -> Div<V> {
+        self.style.overflow_scroll_y = true;
+        self
+    }
 
     pub fn flex_row(mut self) -> Div<V> {
         self.style.direction = Direction::Row;

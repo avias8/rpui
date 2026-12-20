@@ -3,15 +3,18 @@
 //! Windows and views. A view is any state that can render itself into an
 //! element tree; the window owns it, draws frames, and routes input back to it.
 //!
-//! The window keeps its last scene and framebuffer. Each new frame is compared
-//! with the last one, and only the regions that changed are repainted.
+//! The window keeps what must outlive a frame: which element has focus, each
+//! scrolling element's offset, and the last scene and framebuffer. Each new
+//! frame is compared with the last one, and only the regions that changed
+//! are repainted.
 
 #![dialect(Rust)]
 
 use crate::color::Rgba;
-use crate::element::{Div, Element, Handler};
+use crate::element::{Div, Element};
 use crate::geometry::{px_bounds, Bounds, Point};
-use crate::layout::{arrange, hit_test, Node};
+use crate::input::{Key, KeyEvent};
+use crate::layout::{arrange, focus_order, hit_test, key_target, path_at, Handlers, Node};
 use crate::num::usize_f32;
 use crate::png;
 use crate::raster::Canvas;
@@ -19,10 +22,33 @@ use crate::scene::Scene;
 use crate::style::TextStyle;
 use crate::text::Fonts;
 
+fn as_str(o: &Option<String>) -> Option<&str> {
+    match o {
+        Some(s) => Some(s.as_str()),
+        None => None,
+    }
+}
+
+/// What a view can know about its window while it renders.
+pub struct Context {
+    pub width: usize,
+    pub height: usize,
+    pub focused: Option<String>,
+}
+
+impl Context {
+    pub fn is_focused(&self, id: &str) -> bool {
+        match &self.focused {
+            Some(f) => f == id,
+            None => false,
+        }
+    }
+}
+
 /// State that can draw itself. `render` runs every frame, so the UI is always
 /// a function of the state, and handlers change the state with `&mut Self`.
 pub trait Render {
-    fn render(&mut self) -> Div<Self>;
+    fn render(&mut self, cx: &Context) -> Div<Self>;
 }
 
 pub struct Window<V: Render> {
@@ -32,7 +58,10 @@ pub struct Window<V: Render> {
     pub background: Rgba,
     pub fonts: Fonts,
     pub mouse: Option<Point>,
-    frame: Option<(Node, Vec<Handler<V>>)>,
+    pub focused: Option<String>,
+    /// Each scrolling element's offset, by id.
+    pub scrolls: Vec<(String, f32)>,
+    frame: Option<(Node, Handlers<V>)>,
     canvas: Canvas,
     scene: Option<Scene>,
     /// The regions that the last `draw` repainted.
@@ -42,28 +71,52 @@ pub struct Window<V: Render> {
 impl<V: Render> Window<V> {
     pub fn new(view: V, width: usize, height: usize, background: Rgba, fonts: Fonts) -> Window<V> {
         let canvas = Canvas::new(width, height, background);
-        Window { view, width, height, background, fonts, mouse: None, frame: None, canvas, scene: None, damage: Vec::new() }
+        Window {
+            view,
+            width,
+            height,
+            background,
+            fonts,
+            mouse: None,
+            focused: None,
+            scrolls: Vec::new(),
+            frame: None,
+            canvas,
+            scene: None,
+            damage: Vec::new(),
+        }
     }
 
-    /// Renders the view and lays it out, keeping the result for hit tests.
+    fn bounds(&self) -> Bounds {
+        px_bounds(0.0, 0.0, usize_f32(self.width), usize_f32(self.height))
+    }
+
+    /// Renders the view and lays it out, keeping the result for input.
     pub fn layout(&mut self) {
-        let root: Element<V> = Element::Div(self.view.render());
-        let mut handlers = Vec::new();
-        let bounds = px_bounds(0.0, 0.0, usize_f32(self.width), usize_f32(self.height));
-        let node = arrange(root, bounds, TextStyle::default(), &self.fonts, &mut handlers);
+        let cx = Context { width: self.width, height: self.height, focused: self.focused.clone() };
+        let root: Element<V> = Element::Div(self.view.render(&cx));
+        let mut handlers = Handlers { click: Vec::new(), key: Vec::new() };
+        let node = arrange(root, self.bounds(), TextStyle::default(), &self.fonts, &self.scrolls, &mut handlers);
         self.frame = Some((node, handlers));
+    }
+
+    fn ensure_layout(&mut self) {
+        if self.frame.is_none() {
+            self.layout();
+        }
     }
 
     /// Draws a frame, repainting only what changed since the last one.
     pub fn draw(&mut self) -> &Canvas {
         self.layout();
         let mut scene = Scene::new();
+        let all = self.bounds();
         if let Some((node, _)) = &self.frame {
-            scene.paint(node, self.mouse, &self.fonts);
+            scene.paint(node, all, self.mouse, as_str(&self.focused), &self.fonts);
         }
         self.damage = match &self.scene {
             Some(old) => scene.damage(old, &self.fonts),
-            None => vec![px_bounds(0.0, 0.0, usize_f32(self.width), usize_f32(self.height))],
+            None => vec![all],
         };
         for region in &self.damage {
             self.canvas.clear(region, self.background);
@@ -73,41 +126,136 @@ impl<V: Render> Window<V> {
         &self.canvas
     }
 
-    /// The framebuffer as the last `draw` left it.
-    pub fn draw_cached(&self) -> &Canvas {
-        &self.canvas
-    }
-
     /// Draws a whole frame from scratch, ignoring the last one.
     pub fn redraw(&mut self) -> &Canvas {
         self.scene = None;
         self.draw()
     }
 
+    /// The framebuffer as the last `draw` left it.
+    pub fn draw_cached(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    /// Changes the window's size. The next frame is laid out and drawn afresh.
+    pub fn resize(&mut self, width: usize, height: usize) {
+        if width == self.width && height == self.height {
+            return;
+        }
+        self.width = width;
+        self.height = height;
+        self.canvas = Canvas::new(width, height, self.background);
+        self.scene = None;
+        self.frame = None;
+    }
+
     pub fn mouse_move(&mut self, p: Point) {
         self.mouse = Some(p);
     }
 
-    /// Sends a click at `p` to the innermost clickable element under it.
+    /// Sends a click at `p`: it focuses the innermost focusable element under
+    /// it (or clears focus), then calls the innermost click handler.
     /// Returns whether an element handled it.
     pub fn click(&mut self, p: Point) -> bool {
         self.mouse = Some(p);
-        if self.frame.is_none() {
-            self.layout();
-        }
+        self.ensure_layout();
         let mut handled = false;
         if let Some((node, handlers)) = self.frame.take() {
+            let mut path = Vec::new();
+            path_at(&node, p, &mut path);
+            self.focused = None;
+            for (id, focusable, _) in &path {
+                if *focusable {
+                    self.focused = Some(id.clone());
+                }
+            }
             if let Some(index) = hit_test(&node, p) {
-                (handlers[index])(&mut self.view);
+                (handlers.click[index])(&mut self.view);
                 handled = true;
             }
         }
         handled
     }
 
+    /// Scrolls the innermost scrolling element under `p` by `dy` pixels.
+    pub fn scroll(&mut self, p: Point, dy: f32) {
+        self.ensure_layout();
+        let mut target = None;
+        if let Some((node, _)) = &self.frame {
+            let mut path = Vec::new();
+            path_at(node, p, &mut path);
+            for (id, _, scrolls) in &path {
+                if *scrolls {
+                    target = Some(id.clone());
+                }
+            }
+        }
+        if let Some(id) = target {
+            let mut found = false;
+            for entry in self.scrolls.iter_mut() {
+                if entry.0 == id {
+                    // Layout clamps the offset to the content.
+                    entry.1 = crate::geometry::max(entry.1 + dy, 0.0);
+                    found = true;
+                }
+            }
+            if !found {
+                self.scrolls.push((id, crate::geometry::max(dy, 0.0)));
+            }
+            self.frame = None;
+        }
+    }
+
+    /// Sends a key to the focused element. Tab and Shift+Tab move focus
+    /// between focusable elements, in tree order, and Escape clears it.
+    pub fn key(&mut self, event: KeyEvent) {
+        self.ensure_layout();
+        if let Some((node, handlers)) = self.frame.take() {
+            if event.key == Key::Tab {
+                let mut order = Vec::new();
+                focus_order(&node, &mut order);
+                if !order.is_empty() {
+                    let mut at = order.len();
+                    let mut i = 0;
+                    while i < order.len() {
+                        if Some(&order[i]) == self.focused.as_ref() {
+                            at = i;
+                        }
+                        i += 1;
+                    }
+                    let next = if at == order.len() {
+                        if event.shift { order.len() - 1 } else { 0 }
+                    } else if event.shift {
+                        (at + order.len() - 1) % order.len()
+                    } else {
+                        (at + 1) % order.len()
+                    };
+                    self.focused = Some(order[next].clone());
+                }
+                return;
+            }
+            if event.key == Key::Escape && self.focused.is_some() {
+                self.focused = None;
+                return;
+            }
+            if let Some(index) = key_target(&node, as_str(&self.focused)) {
+                (handlers.key[index])(&mut self.view, &event);
+            }
+        }
+    }
+
     /// Draws a frame and writes it as a PNG file.
     pub fn save_png(&mut self, path: &str) {
         self.draw();
         std::fs::write(path, png::encode(&self.canvas)).expect("could not write the PNG");
+    }
+
+    /// Draws a frame and compares it, byte for byte, with a PNG file.
+    pub fn matches_png(&mut self, path: &str) -> bool {
+        self.draw();
+        match std::fs::read(path) {
+            Ok(expected) => expected == png::encode(&self.canvas),
+            Err(_) => false,
+        }
     }
 }

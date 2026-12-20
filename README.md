@@ -9,29 +9,41 @@ Rattle has no C graphics stack on its only target (static x86-64 Linux, no glibc
 | Stage | File | What it does |
 |---|---|---|
 | Elements | [`element.rt`](crates/rpui/src/element.rt) | `div()` and `text()` builders: `.flex_row().gap(8.0).p(16.0).bg(..).rounded(8.0).on_click(..)` |
-| Layout | [`layout.rt`](crates/rpui/src/layout.rt) | A flexbox engine: rows, columns, gaps, padding, grow, fixed and relative sizes, alignment, justification and text wrapping, plus hit testing. Measurements are cached, so each element is measured once per width limit |
+| Layout | [`layout.rt`](crates/rpui/src/layout.rt) | A flexbox engine: rows, columns, gaps, padding, grow and shrink, fixed and relative sizes, alignment, justification, text wrapping, clipping and vertical scrolling, plus hit testing. Measurements are cached, so each element is measured once per width limit |
 | Scene | [`scene.rt`](crates/rpui/src/scene.rt) | Flattens the laid-out tree into shadows, quads and glyph runs, applying hover styles, and diffs consecutive scenes into damage rectangles |
 | Raster | [`raster.rt`](crates/rpui/src/raster.rt) | A software rasterizer using signed distance fields: antialiased rounded rectangles, borders, gradients and soft shadows. Solid interiors skip the distance field, blending is integer-only, and drawing is clipped to the damaged regions |
 | Text | [`text.rt`](crates/rpui/src/text.rt) | Reads an 8-bit glyph atlas of Inter ([`assets/inter.rpfont`](assets/inter.rpfont), 85 KB) at startup, then selects faces, measures and wraps |
 | PNG | [`png.rt`](crates/rpui/src/png.rt) | A PNG encoder with its own CRC-32, Adler-32 and stored deflate blocks |
-| Window | [`window.rt`](crates/rpui/src/window.rt) | Owns the view, draws frames, repaints only what changed, and routes clicks back to the handler that rendered them |
-| X11 | [`rpui_x11`](crates/rpui_x11/src/lib.rt) | A live window that speaks the X11 wire protocol over TCP directly, with no Xlib or XCB |
+| Input | [`input.rt`](crates/rpui/src/input.rt) | Key events. The window keeps focus and scroll state by element id, moves focus with Tab, and sends keys to the innermost `on_key` handler on the focus path |
+| Widgets | [`widgets.rt`](crates/rpui/src/widgets.rt) | `button`, `checkbox`, and `text_input` with a cursor, editing keys and a placeholder. Its text lives in a `TextEdit` in your view |
+| Window | [`window.rt`](crates/rpui/src/window.rt) | Owns the view, draws frames, repaints only what changed, resizes, and routes clicks, keys and the wheel back to the handlers that rendered them |
+| X11 | [`rpui_x11`](crates/rpui_x11/src/lib.rt) | A live window that speaks the X11 wire protocol over TCP directly, with no Xlib or XCB: drawing, clicks, the wheel, the keyboard map and resizes |
 
 ## Screenshots
 
-These frames were rendered and written to disk by a **Rattle-compiled binary**. The dashboard view is in [`examples/dashboard`](examples/dashboard/src/lib.rt), and [`examples/showcase`](examples/showcase/src/main.rt) drives it. A single `Dashboard` struct holds all the UI state, and clicks change it through `&mut Self` handlers.
+These frames were rendered and written to disk by a **Rattle-compiled binary**. The dashboard view is in [`examples/dashboard`](examples/dashboard/src/lib.rt), and [`examples/showcase`](examples/showcase/src/main.rt) drives it with scripted input. A single `Dashboard` struct holds all the UI state, and handlers change it through `&mut Self`.
 
 ![Overview](docs/screenshots/01-overview.png)
 
-After scripted clicks (toggling a milestone, `+` twice, switching to the Elements page) with the pointer hovering "Mark all done":
+Typing into the text field. A click focused it (see the focus ring), the cursor was moved back with the Left key, and the window repainted only the field:
 
-![After clicks](docs/screenshots/03-after-clicks.png)
+![Typing](docs/screenshots/04-typing.png)
 
-> **How these were made:** `showcase` was compiled by Rattle's AnTT-hosted bootstrap compiler, which uses the reference front end and the verified stage-0 backend (see [Building](#building)). Running it takes about 2.5 seconds: it lays out and rasterizes each frame, injects the hover and clicks, and encodes the PNGs with RPUI's own encoder. The files in `docs/screenshots` are its output, byte for byte, which is why they're uncompressed. The same source built with `rustc` gives pixel-identical frames.
+After Enter added the milestone and the wheel scrolled the list to the end. The list clips its rows and draws a scrollbar:
 
-The same view in a live X11 window, from `examples/live` built by the full Rattle compiler with `-O3`. The window speaks the X11 wire protocol over TCP itself (here to Xvfb), and its first frame matches the PNG above exactly:
+![Scrolled](docs/screenshots/05-scrolled.png)
 
-![Live X11 window](docs/screenshots/04-live-x11.png)
+The same window resized to 880 px wide. Rows shrink, text wraps, rows grow taller to fit, and the scroll position is kept:
+
+![Resized](docs/screenshots/06-resized.png)
+
+Frames [02](docs/screenshots/02-hover.png) and [03](docs/screenshots/03-after-clicks.png) show a hover and a few clicks.
+
+> **How these were made:** `showcase` was compiled by Rattle's AnTT-hosted bootstrap compiler, which uses the reference front end and the verified stage-0 backend (see [Building](#building)). It lays out and rasterizes each frame, injects the input, and encodes the PNGs with RPUI's own encoder. The files in `docs/screenshots` are its output, byte for byte, which is why they're uncompressed. The same source built with `rustc` gives pixel-identical frames.
+
+The same view in a live X11 window, from `examples/live` built by the full Rattle compiler with `-O3`. The window speaks the X11 wire protocol over TCP itself (here to Xvfb):
+
+![Live X11 window](docs/screenshots/live-x11.png)
 
 ## The API
 
@@ -39,7 +51,7 @@ The same view in a live X11 window, from `examples/live` built by the full Rattl
 struct Counter { count: u32 }
 
 impl Render for Counter {
-    fn render(&mut self) -> Div<Counter> {
+    fn render(&mut self, _cx: &Context) -> Div<Counter> {
         div().flex_row().items_center().gap(12.0).p(24.0)
             .child(text(format!("{}", self.count)).size(28.0))
             .child(
@@ -52,10 +64,35 @@ impl Render for Counter {
 }
 
 fn main() {
-    let fonts = rpui::text::Fonts::load("assets/inter.rpfont");
+    let fonts = Fonts::load("assets/inter.rpfont");
     let mut window = Window::new(Counter { count: 0 }, 400, 120, rgb(0xffffff), fonts);
     window.save_png("counter.png");          // headless
     // rpui_x11::run(window, "Counter");  // or a live window
+}
+```
+
+A text field keeps its state in your view, and keys reach it while it has focus:
+
+```rust
+struct Form { name: TextEdit, names: Vec<String> }
+
+impl Render for Form {
+    fn render(&mut self, cx: &Context) -> Div<Form> {
+        let mut list = div().id("names").overflow_y_scroll().h(200.0).flex_col();
+        for n in &self.names {
+            list = list.child(text(n.clone()));
+        }
+        div().flex_col().gap(8.0).p(16.0)
+            .child(text_input("name", &self.name, cx.is_focused("name"), "Your name").on_key(
+                |this: &mut Form, key: &KeyEvent| {
+                    if this.name.apply(key) {
+                        let name = this.name.take();
+                        this.names.push(name);
+                    }
+                },
+            ))
+            .child(list)
+    }
 }
 ```
 
@@ -67,6 +104,7 @@ RPUI is a library crate, `rpui`, plus `rpui_x11` and the examples. They're writt
 git clone --depth 1 https://github.com/anthropics/rattle ../rattle
 scripts/build.sh ../rattle            # writes build/showcase
 build/showcase docs/screenshots       # run from the repo root, so it finds assets/inter.rpfont
+scripts/test.sh                       # golden tests: each frame must match docs/screenshots byte for byte
 ```
 
 `scripts/build.sh` uses Rattle's full compiler if you've bootstrapped it (`rattle/build/rattle`, which takes 4-6 hours on 12 cores and 32 GiB). Otherwise, it builds AnTT with Cargo and has AnTT run Rattle's reference front end and its verified bootstrap backend ([`reference/stage0`](https://github.com/anthropics/rattle/tree/main/rattle/reference)). That route needs no prebuilt Rattle, about 16 GiB of RAM and around an hour on 4 cores.
@@ -96,12 +134,12 @@ With the full compiler and the prebuilt standard library, building the showcase 
 This is a proof of concept, started the day after Rattle's release.
 
 - **Written in Rattle:** the library, the demo and every stage of the pipeline are Rattle source (`.rt` files).
-- **Compiled by Rattle:** yes. AnTT's stage-0 compiler takes `core`, `std`, `rpui`, `dashboard` and `showcase` to a 1.7 MB x86-64 executable with no stubbed functions. That backend has no integer/float casts, `floor`, `round` or `sqrt`, so [`num.rt`](crates/rpui/src/num.rt) builds them from plain float arithmetic. A full bootstrap of Rattle's optimizing compiler is running, which will make frames much faster and enable `examples/live`.
+- **Compiled by Rattle:** yes, by both compilers. AnTT's stage-0 compiler takes `core`, `std`, `rpui`, `dashboard` and `showcase` to an x86-64 executable with no stubbed functions. That backend has no integer/float casts, `floor`, `round` or `sqrt`, so [`num.rt`](crates/rpui/src/num.rt) builds them from plain float arithmetic. The full compiler builds everything, `examples/live` included.
 - **X11:** works as a Rattle binary built by the full compiler (screenshot above). Stage 0 can't make TCP sockets, so it can't build `examples/live`.
-- **Layout:** flex items don't shrink yet, so a row whose content is wider than its box overflows. The "Mark all done" button runs about 4 px into its card's padding.
+- **Input:** clicks, the wheel, keys with Shift and Ctrl, focus with Tab and Escape, and resizes. There's no text selection, clipboard, IME or mouse drag yet, and only ASCII typing.
 - **Proofs:** none yet. All builds so far are `--unproved`. The dashboard's counter is just demo state. Natural first contracts are that layout keeps children inside their parent's content box and that the rasterizer never writes out of bounds, which would let the `.rt` modules move out of the Rust dialect.
 
-Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), keyboard input and focus, scrolling and clipping, and incremental re-layout.
+Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas), text selection and the clipboard, horizontal scrolling, virtualized lists, animations and timers, and CI that runs the golden tests with a prebuilt toolchain.
 
 ## License
 

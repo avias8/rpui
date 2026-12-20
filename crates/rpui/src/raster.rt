@@ -139,15 +139,20 @@ impl Canvas {
             return;
         }
         for primitive in &scene.primitives {
+            // Each primitive is clipped to its own clip as well as the region.
+            let own = self.span(&primitive.clip(), &clip);
+            if own.x0 >= own.x1 || own.y0 >= own.y1 {
+                continue;
+            }
             match primitive {
-                Primitive::Shadow { bounds, corner_radius, blur, color } => {
-                    self.shadow(bounds, *corner_radius, *blur, *color, &clip)
+                Primitive::Shadow { bounds, corner_radius, blur, color, .. } => {
+                    self.shadow(bounds, *corner_radius, *blur, *color, &own)
                 }
-                Primitive::Quad { bounds, corner_radius, background, gradient_to, border_width, border_color } => {
-                    self.quad(bounds, *corner_radius, *background, *gradient_to, *border_width, *border_color, &clip)
+                Primitive::Quad { bounds, corner_radius, background, gradient_to, border_width, border_color, .. } => {
+                    self.quad(bounds, *corner_radius, *background, *gradient_to, *border_width, *border_color, &own)
                 }
-                Primitive::Glyphs { origin, text, face, color } => {
-                    self.glyphs(origin.x, origin.y, text, *face, *color, fonts, &clip)
+                Primitive::Glyphs { origin, text, face, color, .. } => {
+                    self.glyphs(origin.x, origin.y, text, *face, *color, fonts, &own)
                 }
             }
         }

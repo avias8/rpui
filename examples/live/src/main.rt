@@ -3,13 +3,12 @@
 //! Opens the dashboard in a live X11 window on $DISPLAY, over TCP.
 //!
 //!     Xvfb :1 -listen tcp -ac &
-//!     DISPLAY=:1 live [FONT_ATLAS]   # q or Escape quits
+//!     DISPLAY=:1 live [FONT_ATLAS]   # Ctrl+Q quits
 
 #![dialect(Rust)]
 
 use dashboard::Dashboard;
-use rpui::text::Fonts;
-use rpui::{rgb, Window};
+use rpui::{rgb, Fonts, Window};
 
 fn main() -> std::process::ExitCode {
     let font = std::env::args().nth(1).unwrap_or("assets/inter.rpfont".to_string());

@@ -8,7 +8,7 @@
 
 #![dialect(Rust)]
 
-use crate::element::{Element, Handler};
+use crate::element::{Element, Handler, KeyHandler};
 use crate::geometry::{max, px_bounds, size, Bounds, Size};
 use crate::num::{ceil, usize_f32};
 use crate::style::{Align, Direction, Justify, Length, Style, TextStyle};
@@ -21,11 +21,29 @@ pub struct Node {
     pub children: Vec<Node>,
 }
 
+/// The handlers of a frame, which hit tests and key dispatch find by index.
+pub struct Handlers<V> {
+    pub click: Vec<Handler<V>>,
+    pub key: Vec<KeyHandler<V>>,
+}
+
+/// The scroll position of a scrolling element, clamped to its content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scroll {
+    pub offset: f32,
+    pub content: f32,
+    pub viewport: f32,
+}
+
 pub enum NodeKind {
     Div {
         style: Style,
-        /// An index into the frame's handlers, if the element is clickable.
+        /// An index into the frame's click handlers, if the element is clickable.
         handler: Option<usize>,
+        key_handler: Option<usize>,
+        id: Option<String>,
+        focusable: bool,
+        scroll: Option<Scroll>,
     },
     Text {
         lines: Vec<String>,
@@ -116,14 +134,48 @@ pub fn measure<V>(element: &mut Element<V>, max_width: Option<f32>, inherited: T
             let gaps = d.style.gap * max(usize_f32(d.children.len()) - 1.0, 0.0);
             let mut main: f32 = 0.0;
             let mut cross: f32 = 0.0;
-            for child in d.children.iter_mut() {
-                let child_max = match direction {
-                    Direction::Column => inner_max,
-                    Direction::Row => None,
-                };
-                let s = measure(child, child_max, ts, fonts);
-                main += main_of(direction, s);
-                cross = max(cross, cross_of(direction, s));
+            if direction == Direction::Row && inner_max.is_some() && !d.style.overflow_hidden {
+                // A row with a width limit: size the children as `arrange`
+                // will, so that text which wraps there makes the row taller.
+                let available = inner_max.unwrap_or(0.0);
+                let mut bases = Vec::new();
+                let mut grows = Vec::new();
+                let mut shrinks = Vec::new();
+                for child in d.children.iter_mut() {
+                    let (fixed, grow, shrink) = match &*child {
+                        Element::Div(cd) => {
+                            let fixed = resolve(cd.style.width, Some(available));
+                            (fixed, cd.style.flex_grow, if fixed.is_some() { 0.0 } else { cd.style.flex_shrink })
+                        }
+                        Element::Text(_) => (None, 0.0, 1.0),
+                    };
+                    let base = match fixed {
+                        Some(v) => v,
+                        None if grow > 0.0 => 0.0,
+                        None => measure(child, None, ts, fonts).width,
+                    };
+                    bases.push(base);
+                    grows.push(grow);
+                    shrinks.push(shrink * base);
+                }
+                let sizes = distribute(&bases, &grows, &shrinks, available, gaps);
+                let mut k = 0;
+                for child in d.children.iter_mut() {
+                    let s = measure(child, Some(sizes[k]), ts, fonts);
+                    main += sizes[k];
+                    cross = max(cross, s.height);
+                    k += 1;
+                }
+            } else {
+                for child in d.children.iter_mut() {
+                    let child_max = match direction {
+                        Direction::Column => inner_max,
+                        Direction::Row => None,
+                    };
+                    let s = measure(child, child_max, ts, fonts);
+                    main += main_of(direction, s);
+                    cross = max(cross, cross_of(direction, s));
+                }
             }
             main += gaps;
             let (content_w, content_h) = match direction {
@@ -144,7 +196,9 @@ pub fn measure<V>(element: &mut Element<V>, max_width: Option<f32>, inherited: T
 
 /// Lays `element` out inside `bounds`, moving its click handlers into
 /// `handlers` so that a hit test can find them by index.
-pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fonts: &Fonts, handlers: &mut Vec<Handler<V>>) -> Node {
+///
+/// `scrolls` holds the scroll offset of each scrolling element, by id.
+pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fonts: &Fonts, scrolls: &[(String, f32)], handlers: &mut Handlers<V>) -> Node {
     match element {
         Element::Text(t) => {
             let ts = text_style_of(&t, inherited);
@@ -160,26 +214,42 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fon
             let direction = style.direction;
             let count = children.len();
             let gaps = style.gap * max(usize_f32(count) - 1.0, 0.0);
+            let scrolling = style.overflow_scroll_y && direction == Direction::Column;
             let available_main = main_of(direction, content.size);
             let available_cross = cross_of(direction, content.size);
 
-            // The base size of each child along the main axis, and its grow factor.
+            // The base size of each child along the main axis, its grow
+            // factor, and how much it may shrink (zero for fixed sizes).
             let mut bases: Vec<f32> = Vec::new();
             let mut grows: Vec<f32> = Vec::new();
+            let mut shrinks: Vec<f32> = Vec::new();
             let mut total_base: f32 = 0.0;
             let mut total_grow: f32 = 0.0;
             for child in children.iter_mut() {
                 let mut grow = 0.0;
                 let mut fixed = None;
+                let mut shrink = 1.0;
                 if let Element::Div(cd) = &*child {
                     fixed = match direction {
                         Direction::Row => resolve(cd.style.width, Some(content.size.width)),
                         Direction::Column => resolve(cd.style.height, Some(content.size.height)),
                     };
                     grow = cd.style.flex_grow;
+                    shrink = if fixed.is_some() { 0.0 } else { cd.style.flex_shrink };
+                }
+                if scrolling {
+                    grow = 0.0;
+                    shrink = 0.0;
+                }
+                // A clipping row keeps its children at full size, so a long
+                // line in a text field is cut off rather than wrapped.
+                if style.overflow_hidden {
+                    shrink = 0.0;
                 }
                 let limit = match (direction, &*child) {
                     (Direction::Row, Element::Div(_)) => None,
+                    // A clipping row lets text run past its edge, unwrapped.
+                    (Direction::Row, Element::Text(_)) if style.overflow_hidden => None,
                     _ => Some(content.size.width),
                 };
                 let base = match fixed {
@@ -191,12 +261,43 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fon
                 total_grow += grow;
                 bases.push(base);
                 grows.push(grow);
+                shrinks.push(shrink * base);
             }
 
-            let free = max(available_main - total_base - gaps, 0.0);
+            // When the children overflow, shrink them in proportion to their
+            // shrink factor times their size, as flexbox does.
+            let overflow = total_base + gaps - available_main;
+            let mut total_shrink: f32 = 0.0;
+            for w in &shrinks {
+                total_shrink += *w;
+            }
+            if overflow > 0.0 && total_shrink > 0.0 {
+                let mut k = 0;
+                while k < bases.len() {
+                    bases[k] = max(bases[k] - overflow * shrinks[k] / total_shrink, 0.0);
+                    k += 1;
+                }
+                total_base = available_main - gaps;
+            }
+
+            // A scrolling element lays its children out at their full size,
+            // moved up by the scroll offset.
+            let mut scroll = None;
+            let mut free = max(available_main - total_base - gaps, 0.0);
             let mut cursor: f32 = 0.0;
+            if scrolling {
+                let content_size = total_base + gaps;
+                let wanted = match &d.id {
+                    Some(id) => offset_of(scrolls, id),
+                    None => 0.0,
+                };
+                let offset = max(0.0, crate::geometry::min(wanted, content_size - available_main));
+                scroll = Some(Scroll { offset, content: content_size, viewport: available_main });
+                free = 0.0;
+                cursor = -offset;
+            }
             let mut spacing = style.gap;
-            if total_grow == 0.0 {
+            if total_grow == 0.0 && !scrolling {
                 match style.justify {
                     Justify::Start => {}
                     Justify::Center => cursor = free / 2.0,
@@ -252,21 +353,146 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fon
                     Direction::Row => px_bounds(content.left() + cursor, content.top() + cross_offset, main_size, cross_size),
                     Direction::Column => px_bounds(content.left() + cross_offset, content.top() + cursor, cross_size, main_size),
                 };
-                nodes.push(arrange(child, child_bounds, ts, fonts, handlers));
+                nodes.push(arrange(child, child_bounds, ts, fonts, scrolls, handlers));
                 cursor += main_size + spacing;
                 index += 1;
             }
 
             let handler = match d.on_click {
                 Some(h) => {
-                    handlers.push(h);
-                    Some(handlers.len() - 1)
+                    handlers.click.push(h);
+                    Some(handlers.click.len() - 1)
                 }
                 None => None,
             };
-            Node { bounds, kind: NodeKind::Div { style, handler }, children: nodes }
+            let key_handler = match d.on_key {
+                Some(h) => {
+                    handlers.key.push(h);
+                    Some(handlers.key.len() - 1)
+                }
+                None => None,
+            };
+            let kind = NodeKind::Div { style, handler, key_handler, id: d.id, focusable: d.focusable, scroll };
+            Node { bounds, kind, children: nodes }
         }
     }
+}
+
+/// Main-axis sizes for children with these bases, grow factors and shrink
+/// weights, in `available` space: free space goes to growing children, and
+/// overflow is taken from shrinking ones.
+fn distribute(bases: &[f32], grows: &[f32], shrinks: &[f32], available: f32, gaps: f32) -> Vec<f32> {
+    let mut total_base: f32 = 0.0;
+    let mut total_grow: f32 = 0.0;
+    let mut total_shrink: f32 = 0.0;
+    let mut k = 0;
+    while k < bases.len() {
+        total_base += bases[k];
+        total_grow += grows[k];
+        total_shrink += shrinks[k];
+        k += 1;
+    }
+    let free = available - total_base - gaps;
+    let mut sizes = Vec::new();
+    let mut k = 0;
+    while k < bases.len() {
+        let mut size = bases[k];
+        if free > 0.0 && total_grow > 0.0 {
+            size += free * grows[k] / total_grow;
+        } else if free < 0.0 && total_shrink > 0.0 {
+            size = max(size + free * shrinks[k] / total_shrink, 0.0);
+        }
+        sizes.push(size);
+        k += 1;
+    }
+    sizes
+}
+
+fn offset_of(scrolls: &[(String, f32)], id: &str) -> f32 {
+    for (name, offset) in scrolls {
+        if name == id {
+            return *offset;
+        }
+    }
+    0.0
+}
+
+/// Whether `p` is inside the node, and not clipped away by a scrolling or
+/// clipping ancestor (which the caller checks on the way down).
+fn clips(node: &Node) -> bool {
+    match &node.kind {
+        NodeKind::Div { style, .. } => style.overflow_hidden || style.overflow_scroll_y,
+        NodeKind::Text { .. } => false,
+    }
+}
+
+/// The ids on the path to the innermost node under `p`, outermost first,
+/// with whether each is focusable and whether it scrolls.
+pub fn path_at(node: &Node, p: crate::geometry::Point, out: &mut Vec<(String, bool, bool)>) {
+    if !node.bounds.contains(p) {
+        return;
+    }
+    if let NodeKind::Div { id: Some(id), focusable, scroll, .. } = &node.kind {
+        out.push((id.clone(), *focusable, scroll.is_some()));
+    }
+    let mut i = node.children.len();
+    while i > 0 {
+        i -= 1;
+        let child = &node.children[i];
+        if child.bounds.contains(p) {
+            path_at(child, p, out);
+            return;
+        }
+    }
+}
+
+/// The ids of focusable nodes, in tree order, for Tab.
+pub fn focus_order(node: &Node, out: &mut Vec<String>) {
+    if let NodeKind::Div { id: Some(id), focusable: true, .. } = &node.kind {
+        out.push(id.clone());
+    }
+    for child in &node.children {
+        focus_order(child, out);
+    }
+}
+
+/// The key handler for the focused element: the innermost handler on the
+/// path to it, or the root's if nothing is focused.
+pub fn key_target(node: &Node, focused: Option<&str>) -> Option<usize> {
+    let own = match &node.kind {
+        NodeKind::Div { key_handler, .. } => *key_handler,
+        NodeKind::Text { .. } => None,
+    };
+    if let Some(f) = focused {
+        if let NodeKind::Div { id: Some(id), .. } = &node.kind {
+            if id == f {
+                return own;
+            }
+        }
+        for child in &node.children {
+            if contains_id(child, f) {
+                return match key_target(child, focused) {
+                    Some(h) => Some(h),
+                    None => own,
+                };
+            }
+        }
+    }
+    own
+}
+
+fn contains_id(node: &Node, id: &str) -> bool {
+    if let NodeKind::Div { id: Some(own), .. } = &node.kind {
+        if own == id {
+            return true;
+        }
+    }
+    for child in &node.children {
+        if contains_id(child, id) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The handler of the innermost clickable node under `p`.
@@ -274,8 +500,13 @@ pub fn hit_test(node: &Node, p: crate::geometry::Point) -> Option<usize> {
     if !node.bounds.contains(p) {
         return None;
     }
+    // Children of a clipping node are only hit inside its content box.
+    let inside = match &node.kind {
+        NodeKind::Div { style, .. } if clips(node) => node.bounds.inset(style.padding).contains(p),
+        _ => true,
+    };
     let mut i = node.children.len();
-    while i > 0 {
+    while inside && i > 0 {
         i -= 1;
         if let Some(found) = hit_test(&node.children[i], p) {
             return Some(found);

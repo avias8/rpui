@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 
 use rpui::num::{ceil_i32, floor_i32, int_f32};
-use rpui::{point, Render, Window};
+use rpui::{point, Key, KeyEvent, Render, Window};
 
 pub struct Connection {
     stream: TcpStream,
@@ -18,6 +18,11 @@ pub struct Connection {
     id_mask: u32,
     root: u32,
     max_request_bytes: usize,
+    /// The keyboard map: keysyms_per_code keysyms for each key code from
+    /// min_keycode, unshifted first.
+    min_keycode: u8,
+    keysyms_per_code: usize,
+    keysyms: Vec<u32>,
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
@@ -76,9 +81,11 @@ impl Request {
 
 pub enum Event {
     Expose,
-    Press { x: i16, y: i16 },
+    /// A mouse button: 1 is the left one, and 4 and 5 are the wheel.
+    Press { button: u8, x: i16, y: i16 },
     Motion { x: i16, y: i16 },
-    Key { code: u8 },
+    Key { code: u8, state: u16 },
+    Resize { width: u16, height: u16 },
     Other,
 }
 
@@ -86,6 +93,7 @@ const EXPOSURE: u32 = 0x8000;
 const BUTTON_PRESS: u32 = 0x4;
 const POINTER_MOTION: u32 = 0x40;
 const KEY_PRESS: u32 = 0x1;
+const STRUCTURE_NOTIFY: u32 = 0x20000;
 
 impl Connection {
     /// Connects to the display named by `$DISPLAY`, such as `:1`.
@@ -111,7 +119,62 @@ impl Connection {
         let formats = setup[21] as usize;
         let screen = 32 + (vendor_len + 3) / 4 * 4 + formats * 8;
         let root = u32_at(&setup, screen);
-        Connection { stream, next_id: id_base, id_mask, root, max_request_bytes: max_request_units * 4 }
+        let min_keycode = setup[26];
+        let max_keycode = setup[27];
+
+        // GetKeyboardMapping, answered before any event can arrive.
+        let count = max_keycode - min_keycode + 1;
+        stream.write_all(&Request::new(101, 0).u8(min_keycode).u8(count).u16(0).finish()).unwrap();
+        let mut reply = [0u8; 32];
+        stream.read_exact(&mut reply).unwrap();
+        let keysyms_per_code = reply[1] as usize;
+        let mut raw = vec![0u8; u32_at(&reply, 4) as usize * 4];
+        stream.read_exact(&mut raw).unwrap();
+        let mut keysyms = Vec::with_capacity(raw.len() / 4);
+        let mut at = 0;
+        while at + 4 <= raw.len() {
+            keysyms.push(u32_at(&raw, at));
+            at += 4;
+        }
+        Connection {
+            stream,
+            next_id: id_base,
+            id_mask,
+            root,
+            max_request_bytes: max_request_units * 4,
+            min_keycode,
+            keysyms_per_code,
+            keysyms,
+        }
+    }
+
+    /// The key that a key code makes, with the modifiers in `state`.
+    pub fn key_of(&self, code: u8, state: u16) -> Option<KeyEvent> {
+        let shift = state & 1 != 0;
+        let ctrl = state & 4 != 0;
+        if code < self.min_keycode || self.keysyms_per_code == 0 {
+            return None;
+        }
+        let base = (code - self.min_keycode) as usize * self.keysyms_per_code;
+        let plain = *self.keysyms.get(base)?;
+        let shifted = if self.keysyms_per_code > 1 { self.keysyms[base + 1] } else { 0 };
+        let sym = if shift && shifted != 0 { shifted } else { plain };
+        let key = match sym {
+            0x20..=0x7e => Key::Char(char::from(sym as u8)),
+            0xff08 => Key::Backspace,
+            0xff09 | 0xfe20 => Key::Tab,
+            0xff0d | 0xff8d => Key::Enter,
+            0xff1b => Key::Escape,
+            0xff50 => Key::Home,
+            0xff51 => Key::Left,
+            0xff52 => Key::Up,
+            0xff53 => Key::Right,
+            0xff54 => Key::Down,
+            0xff57 => Key::End,
+            0xffff => Key::Delete,
+            _ => return None,
+        };
+        Some(KeyEvent { key, shift, ctrl })
     }
 
     fn id(&mut self) -> u32 {
@@ -136,7 +199,7 @@ impl Connection {
                 .u32(0) // the parent's visual
                 .u32(0x2 | 0x800) // background pixel, event mask
                 .u32(0xffffff)
-                .u32(EXPOSURE | BUTTON_PRESS | POINTER_MOTION | KEY_PRESS)
+                .u32(EXPOSURE | BUTTON_PRESS | POINTER_MOTION | KEY_PRESS | STRUCTURE_NOTIFY)
                 .finish(),
         );
         // ChangeProperty WM_NAME (39), of type STRING (31).
@@ -201,8 +264,9 @@ impl Connection {
                 self.stream.read_exact(&mut rest).unwrap();
                 Event::Other
             }
-            2 => Event::Key { code: e[1] },
-            4 => Event::Press { x: i16_at(&e, 24), y: i16_at(&e, 26) },
+            2 => Event::Key { code: e[1], state: u16_at(&e, 28) },
+            4 => Event::Press { button: e[1], x: i16_at(&e, 24), y: i16_at(&e, 26) },
+            22 => Event::Resize { width: u16_at(&e, 20), height: u16_at(&e, 22) },
             6 => Event::Motion { x: i16_at(&e, 24), y: i16_at(&e, 26) },
             12 => Event::Expose,
             _ => Event::Other,
@@ -210,7 +274,9 @@ impl Connection {
     }
 }
 
-/// Opens `window` on the X server and runs it until a key `q` (or Escape) is pressed.
+/// Opens `window` on the X server and runs it until Ctrl+Q. Clicks, the
+/// wheel, keys and resizes go to the window; each event repaints only what
+/// it changed.
 pub fn run<V: Render>(mut window: Window<V>, title: &str) {
     let mut x = Connection::open();
     let (id, gc) = x.create_window(window.width as u16, window.height as u16, title);
@@ -221,20 +287,35 @@ pub fn run<V: Render>(mut window: Window<V>, title: &str) {
                 exposed = true;
                 true
             }
-            Event::Press { x: px, y: py } => {
-                window.click(point(int_f32(px as i64), int_f32(py as i64)));
+            Event::Press { button, x: px, y: py } => {
+                let p = point(int_f32(px as i64), int_f32(py as i64));
+                match button {
+                    4 => window.scroll(p, -48.0),
+                    5 => window.scroll(p, 48.0),
+                    _ => {
+                        window.click(p);
+                    }
+                }
                 true
             }
             Event::Motion { x: px, y: py } => {
                 window.mouse_move(point(int_f32(px as i64), int_f32(py as i64)));
                 true
             }
-            Event::Key { code } => {
-                // 9 is Escape and 24 is q on the usual keymaps.
-                if code == 9 || code == 24 {
-                    return;
+            Event::Key { code, state } => match x.key_of(code, state) {
+                Some(event) => {
+                    if event.ctrl && (event.key == Key::Char('q') || event.key == Key::Char('Q')) {
+                        return;
+                    }
+                    window.key(event);
+                    true
                 }
-                false
+                None => false,
+            },
+            Event::Resize { width, height } => {
+                let changed = width as usize != window.width || height as usize != window.height;
+                window.resize(width as usize, height as usize);
+                changed
             }
             Event::Other => false,
         };

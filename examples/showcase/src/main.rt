@@ -1,40 +1,94 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Renders the dashboard to PNG files, with scripted input in between.
+//! Renders the dashboard to PNG files, with scripted input in between: a
+//! hover, clicks, typing into the text field, scrolling and a resize.
 //!
 //!     showcase [OUT_DIR] [FONT_ATLAS]
+//!     showcase --check GOLDEN_DIR [FONT_ATLAS]
 //!
+//! With `--check`, each frame is compared byte for byte with the PNG of the
+//! same name in GOLDEN_DIR, and the exit status says whether all matched.
 //! The atlas defaults to `assets/inter.rpfont`, from the repository's root.
 
 #![dialect(Rust)]
 
 use dashboard::Dashboard;
-use rpui::text::Fonts;
-use rpui::{point, rgb, Window};
+use rpui::input::typing;
+use rpui::{point, rgb, Fonts, Key, KeyEvent, Window};
+
+struct Frames {
+    dir: String,
+    check: bool,
+    failures: u32,
+}
+
+impl Frames {
+    fn take(&mut self, window: &mut Window<Dashboard>, name: &str) {
+        let path = format!("{}/{}.png", self.dir, name);
+        if self.check {
+            if window.matches_png(&path) {
+                println!("ok       {}", name);
+            } else {
+                println!("MISMATCH {}", name);
+                self.failures += 1;
+            }
+        } else {
+            window.save_png(&path);
+            println!("wrote {}.png, repainting {} region(s)", name, window.damage.len());
+        }
+    }
+}
 
 // Rattle's bootstrap compiler wants `main` to give an exit code.
 fn main() -> std::process::ExitCode {
-    let out = std::env::args().nth(1).unwrap_or(".".to_string());
-    let font = std::env::args().nth(2).unwrap_or("assets/inter.rpfont".to_string());
+    let first = std::env::args().nth(1).unwrap_or(".".to_string());
+    let check = first == "--check";
+    let dir = if check { std::env::args().nth(2).unwrap_or(".".to_string()) } else { first };
+    let font = std::env::args().nth(if check { 3 } else { 2 }).unwrap_or("assets/inter.rpfont".to_string());
+    let mut frames = Frames { dir, check, failures: 0 };
     let mut window = Window::new(Dashboard::new(), 1200, 700, rgb(0xf8fafc), Fonts::load(&font));
-    window.save_png(&format!("{}/01-overview.png", out));
-    println!("wrote 01-overview.png");
 
-    // Hover a milestone, then click it and a few more controls, as a user would.
-    window.mouse_move(point(500.0, 420.0));
-    window.save_png(&format!("{}/02-hover.png", out));
-    println!("wrote 02-hover.png, repainting {} region(s)", window.damage.len());
+    frames.take(&mut window, "01-overview");
 
-    window.draw();
-    window.click(point(500.0, 420.0));
+    // Hover a milestone.
+    window.mouse_move(point(500.0, 450.0));
+    frames.take(&mut window, "02-hover");
+
+    // Toggle that milestone, press + twice, switch page, hover "Mark all done".
+    window.click(point(500.0, 450.0));
     window.draw();
     window.click(point(993.0, 375.0));
     window.draw();
     window.click(point(993.0, 375.0));
     window.draw();
     window.click(point(110.0, 160.0));
-    window.mouse_move(point(1108.0, 375.0));
-    window.save_png(&format!("{}/03-after-clicks.png", out));
-    println!("wrote 03-after-clicks.png, repainting {} region(s)", window.damage.len());
+    window.mouse_move(point(1100.0, 375.0));
+    frames.take(&mut window, "03-after-clicks");
+
+    // Click into the text field and type, then move the cursor back a word.
+    window.click(point(450.0, 357.0));
+    for key in typing("Scroll views and resize") {
+        window.key(key);
+    }
+    for _ in 0..7 {
+        window.key(KeyEvent::plain(Key::Left));
+    }
+    frames.take(&mut window, "04-typing");
+
+    // Submit with Enter, then scroll the list to the end.
+    window.key(KeyEvent::plain(Key::Enter));
+    window.draw();
+    window.scroll(point(500.0, 500.0), 400.0);
+    window.mouse_move(point(500.0, 300.0));
+    frames.take(&mut window, "05-scrolled");
+
+    // Resize the window narrower: rows shrink and text wraps.
+    window.resize(880, 700);
+    frames.take(&mut window, "06-resized");
+
+    if frames.failures > 0 {
+        println!("{} frame(s) differ", frames.failures);
+        return std::process::ExitCode::FAILURE;
+    }
     std::process::ExitCode::SUCCESS
 }

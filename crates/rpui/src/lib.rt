@@ -11,6 +11,7 @@
 pub mod color;
 pub mod element;
 pub mod geometry;
+pub mod input;
 pub mod layout;
 pub mod num;
 pub mod png;
@@ -18,11 +19,13 @@ pub mod raster;
 pub mod scene;
 pub mod style;
 pub mod text;
+pub mod widgets;
 pub mod window;
 
 pub use color::{hsla, rgb, rgba, Rgba};
 pub use element::{div, text, Div, Element, Text};
 pub use geometry::{point, px_bounds, size, Bounds, Edges, Point, Size};
 pub use style::{Align, Direction, Justify, Length, Style};
-pub use text::FontWeight;
-pub use window::{Render, Window};
+pub use input::{Key, KeyEvent};
+pub use text::{FontWeight, Fonts};
+pub use window::{Context, Render, Window};

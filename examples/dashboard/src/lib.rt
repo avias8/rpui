@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The RPUI showcase's view: a small project dashboard with a sidebar, a
-//! counter and a checklist, all driven by one struct. `showcase` renders it to
+//! counter, a text field and a scrolling checklist, all driven by one struct. `showcase` renders it to
 //! PNG files and `live` opens it in an X11 window.
 
 #![dialect(Rust)]
 
+use rpui::widgets::{button, checkbox, text_input, TextEdit};
 use rpui::*;
 
 const SLATE_50: u32 = 0xf8fafc;
@@ -21,15 +22,20 @@ const ACCENT_DARK: u32 = 0xc15f3c;
 const GREEN: u32 = 0x16a34a;
 
 struct Task {
-    title: &'static str,
-    detail: &'static str,
+    title: String,
+    detail: String,
     done: bool,
+}
+
+fn task(title: &str, detail: &str, done: bool) -> Task {
+    Task { title: title.to_string(), detail: detail.to_string(), done }
 }
 
 pub struct Dashboard {
     page: usize,
     count: u32,
     tasks: Vec<Task>,
+    new_task: TextEdit,
 }
 
 const PAGES: [&str; 4] = ["Overview", "Elements", "Layout", "Proofs"];
@@ -40,17 +46,27 @@ impl Dashboard {
             page: 0,
             count: 3,
             tasks: vec![
-                Task { title: "Flexbox layout engine", detail: "Rows, columns, gaps, grow, alignment", done: true },
-                Task { title: "SDF rasterizer", detail: "Antialiased rounded quads, borders, shadows", done: true },
-                Task { title: "Glyph atlas text", detail: "Inter atlas, read from a file at startup", done: true },
-                Task { title: "X11 over the wire", detail: "No Xlib: the protocol is spoken directly", done: false },
-                Task { title: "Contracts on layout", detail: "Prove children stay inside their parent", done: false },
+                task("Flexbox layout engine", "Rows, columns, gaps, grow, shrink, alignment", true),
+                task("SDF rasterizer", "Antialiased rounded quads, borders, shadows", true),
+                task("Glyph atlas text", "Inter atlas, read from a file at startup", true),
+                task("X11 over the wire", "No Xlib: the protocol is spoken directly", true),
+                task("Keyboard and focus", "Tab between fields, type into this one", true),
+                task("Contracts on layout", "Prove children stay inside their parent", false),
             ],
+            new_task: TextEdit::new(),
         }
     }
 
     fn completed(&self) -> usize {
         self.tasks.iter().filter(|t| t.done).count()
+    }
+
+    /// Adds what the text field holds as a new milestone.
+    fn add_task(&mut self) {
+        let title = self.new_task.take();
+        if !title.trim().is_empty() {
+            self.tasks.push(Task { title, detail: "Added from the text field".to_string(), done: false });
+        }
     }
 }
 
@@ -122,16 +138,6 @@ fn stat(label: &'static str, value: String, note: &'static str, tint: u32) -> Di
             .child(text(note).color(rgb(SLATE_500)).size(12.0)))
 }
 
-fn button(label: &'static str, primary: bool) -> Div<Dashboard> {
-    let b = div().px(14.0).py(8.0).rounded(8.0).items_center().font_medium().child(text(label));
-    if primary {
-        b.gradient(rgb(0xe08563), rgb(ACCENT_DARK)).text_color(rgb(0xffffff))
-            .shadow(rgba(0xc15f3c40), 2.0, 6.0).hover_bg(rgb(ACCENT_DARK))
-    } else {
-        b.bg(rgb(0xffffff)).border(1.0, rgb(SLATE_200)).text_color(rgb(SLATE_700)).hover_bg(rgb(SLATE_100))
-    }
-}
-
 fn counter(view: &Dashboard) -> Div<Dashboard> {
     div()
         .flex_col()
@@ -144,13 +150,13 @@ fn counter(view: &Dashboard) -> Div<Dashboard> {
         .child(text("Counter").semibold())
         .child(text("Click to change the view's state. render() runs again and the frame follows.").color(rgb(SLATE_500)).size(12.0))
         .child(
-            div().flex_row().items_center().gap(12.0)
+            div().flex_row().items_center().gap(8.0)
                 .child(button("-", false).on_click(|this: &mut Dashboard| {
                     if this.count > 0 {
                         this.count -= 1
                     }
                 }))
-                .child(div().w(64.0).items_center().child(text(format!("{}", view.count)).size(28.0)))
+                .child(div().w(56.0).items_center().child(text(format!("{}", view.count)).size(28.0)))
                 .child(button("+", false).on_click(|this: &mut Dashboard| this.count += 1))
                 .child(div().flex_1())
                 .child(button("Mark all done", true).on_click(|this: &mut Dashboard| {
@@ -161,19 +167,10 @@ fn counter(view: &Dashboard) -> Div<Dashboard> {
         )
 }
 
-fn checkbox(done: bool) -> Div<Dashboard> {
-    let b = div().size(18.0).rounded(5.0).items_center().justify_center();
-    if done {
-        b.bg(rgb(GREEN)).child(text("\u{2713}").color(rgb(0xffffff)).size(12.0).semibold())
-    } else {
-        b.bg(rgb(0xffffff)).border(1.5, rgb(SLATE_400))
-    }
-}
-
-fn task_list(view: &Dashboard) -> Div<Dashboard> {
+fn task_list(view: &Dashboard, cx: &Context) -> Div<Dashboard> {
     let done = view.completed();
     let total = view.tasks.len();
-    let mut list = div().flex_col().gap(2.0);
+    let mut list = div().id("milestones").overflow_y_scroll().flex_1().flex_col().gap(2.0);
     for (i, task) in view.tasks.iter().enumerate() {
         let row = div()
             .flex_row()
@@ -186,8 +183,8 @@ fn task_list(view: &Dashboard) -> Div<Dashboard> {
             .on_click(move |this: &mut Dashboard| this.tasks[i].done = !this.tasks[i].done)
             .child(checkbox(task.done))
             .child(div().flex_col().flex_1().gap(2.0)
-                .child(text(task.title).color(rgb(if task.done { SLATE_500 } else { SLATE_900 })).weight(FontWeight::Medium))
-                .child(text(task.detail).color(rgb(SLATE_400)).size(12.0)))
+                .child(text(task.title.clone()).color(rgb(if task.done { SLATE_500 } else { SLATE_900 })).weight(FontWeight::Medium))
+                .child(text(task.detail.clone()).color(rgb(SLATE_400)).size(12.0)))
             .child(
                 div().px(8.0).py(2.0).rounded_full()
                     .bg(rgb(if task.done { 0xdcfce7 } else { 0xfef3c7 }))
@@ -197,7 +194,21 @@ fn task_list(view: &Dashboard) -> Div<Dashboard> {
         list = list.child(row);
     }
     let fraction = rpui::num::usize_f32(done) / rpui::num::usize_f32(total);
+    let input = div()
+        .flex_row()
+        .gap(8.0)
+        .child(
+            text_input("new-milestone", &view.new_task, cx.is_focused("new-milestone"), "Add a milestone and press Enter")
+                .flex_1()
+                .on_key(|this: &mut Dashboard, key: &KeyEvent| {
+                    if this.new_task.apply(key) {
+                        this.add_task();
+                    }
+                }),
+        )
+        .child(button("Add", false).flex_shrink_0().on_click(|this: &mut Dashboard| this.add_task()));
     div()
+        .flex_1()
         .flex_col()
         .gap(14.0)
         .p(20.0)
@@ -210,11 +221,12 @@ fn task_list(view: &Dashboard) -> Div<Dashboard> {
             .child(text(format!("{} of {} done", done, total)).color(rgb(SLATE_500)).size(12.0)))
         .child(div().h(8.0).rounded_full().bg(rgb(SLATE_100)).flex_row()
             .child(div().w_frac(fraction).h(8.0).rounded_full().gradient(rgb(0x4ade80), rgb(GREEN))))
+        .child(input)
         .child(list)
 }
 
 impl Render for Dashboard {
-    fn render(&mut self) -> Div<Dashboard> {
+    fn render(&mut self, cx: &Context) -> Div<Dashboard> {
         let done = self.completed();
         let main = div()
             .flex_1()
@@ -233,14 +245,14 @@ impl Render for Dashboard {
             )
             .child(
                 div().flex_row().gap(16.0)
-                    .child(stat("Frame", "1200 \u{d7} 700".to_string(), "software rasterized", ACCENT))
+                    .child(stat("Frame", format!("{} \u{d7} {}", cx.width, cx.height), "software rasterized", ACCENT))
                     .child(stat("Milestones", format!("{} / {}", done, self.tasks.len()), "click a row to toggle", GREEN))
                     .child(stat("Counter", format!("{}", self.count), "demo state, click + or -", 0x6366f1)),
             )
             .child(
-                div().flex_row().gap(16.0).flex_1()
-                    .child(div().flex_1().flex_col().gap(16.0).child(task_list(self)))
-                    .child(div().w(340.0).flex_col().gap(16.0)
+                div().flex_row().items_stretch().gap(16.0).flex_1()
+                    .child(div().flex_1().flex_col().gap(16.0).child(task_list(self, cx)))
+                    .child(div().w(if cx.width < 1000 { 320.0 } else { 340.0 }).flex_col().gap(16.0)
                         .child(counter(self))
                         .child(
                             div().flex_col().gap(8.0).p(20.0).rounded(12.0)

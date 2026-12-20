@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Keyboard input.
+
+#![dialect(Rust)]
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Key {
+    Char(char),
+    Backspace,
+    Delete,
+    Enter,
+    Tab,
+    Escape,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub shift: bool,
+    pub ctrl: bool,
+}
+
+impl KeyEvent {
+    pub fn plain(key: Key) -> KeyEvent {
+        KeyEvent { key, shift: false, ctrl: false }
+    }
+}
+
+/// The key events that typing `text` would make.
+pub fn typing(text: &str) -> Vec<KeyEvent> {
+    text.chars().map(|c| KeyEvent::plain(Key::Char(c))).collect()
+}

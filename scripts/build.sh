@@ -29,6 +29,13 @@ if [ -x build/rattle ]; then
     rpui="$here/crates/rpui/src/lib.rt",core,std \
     dashboard="$here/examples/dashboard/src/lib.rt",core,std,rpui \
     showcase="$here/examples/showcase/src/main.rt",core,std,rpui,dashboard
+  build/rattle build --unproved -O3 --crate-name live --output "$(dirname "$output")/live" \
+    --library-crates $libs \
+    $(for c in core os access heap global alloc std; do echo $c=bazel-bin/library/$c/$c.rti; done) \
+    rpui="$here/crates/rpui/src/lib.rt",core,std \
+    rpui_x11="$here/crates/rpui_x11/src/lib.rt",core,std,rpui \
+    dashboard="$here/examples/dashboard/src/lib.rt",core,std,rpui \
+    live="$here/examples/live/src/main.rt",core,std,rpui,dashboard,rpui_x11
   exit
 fi
 

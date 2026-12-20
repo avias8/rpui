@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Ready-made widgets, built from `div` and `text` like any view.
+//!
+//! Widgets keep no state of their own: a text field's text and cursor live in
+//! a `TextEdit` in your view, and the field renders it.
+
+#![dialect(Rust)]
+
+use crate::color::{rgb, rgba};
+use crate::element::{div, text, Div};
+use crate::input::{Key, KeyEvent};
+use crate::text::FontWeight;
+
+const ACCENT_DARK: u32 = 0xc15f3c;
+
+/// A button. Add `.on_click(..)` to it. Buttons keep their size when a row
+/// overflows.
+pub fn button<V>(label: &str, primary: bool) -> Div<V> {
+    let b = div().px(14.0).py(8.0).rounded(8.0).items_center().font_medium().flex_shrink_0().child(text(label));
+    if primary {
+        b.gradient(rgb(0xe08563), rgb(ACCENT_DARK)).text_color(rgb(0xffffff))
+            .shadow(rgba(0xc15f3c40), 2.0, 6.0).hover_bg(rgb(ACCENT_DARK))
+    } else {
+        b.bg(rgb(0xffffff)).border(1.0, rgb(0xe2e8f0)).text_color(rgb(0x334155)).hover_bg(rgb(0xf1f5f9))
+    }
+}
+
+/// A checkbox. Add `.on_click(..)` to it, or to a row that holds it.
+pub fn checkbox<V>(checked: bool) -> Div<V> {
+    let b = div().size(18.0).rounded(5.0).items_center().justify_center().flex_shrink_0();
+    if checked {
+        b.bg(rgb(0x16a34a)).child(text("\u{2713}").color(rgb(0xffffff)).size(12.0).weight(FontWeight::Semibold))
+    } else {
+        b.bg(rgb(0xffffff)).border(1.5, rgb(0x94a3b8))
+    }
+}
+
+/// The text and cursor of a text field. The cursor counts characters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextEdit {
+    pub text: String,
+    pub cursor: usize,
+}
+
+impl TextEdit {
+    pub fn new() -> TextEdit {
+        TextEdit { text: String::new(), cursor: 0 }
+    }
+
+    fn chars(&self) -> Vec<char> {
+        self.text.chars().collect()
+    }
+
+    /// Applies an editing key. Returns true if the key was Enter, so the
+    /// caller can submit; other keys it doesn't use are ignored.
+    pub fn apply(&mut self, event: &KeyEvent) -> bool {
+        let mut chars = self.chars();
+        match event.key {
+            Key::Char(c) => {
+                chars.insert(self.cursor, c);
+                self.cursor += 1;
+            }
+            Key::Backspace => {
+                if self.cursor > 0 {
+                    chars.remove(self.cursor - 1);
+                    self.cursor -= 1;
+                }
+            }
+            Key::Delete => {
+                if self.cursor < chars.len() {
+                    chars.remove(self.cursor);
+                }
+            }
+            Key::Left => {
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                }
+            }
+            Key::Right => {
+                if self.cursor < chars.len() {
+                    self.cursor += 1;
+                }
+            }
+            Key::Home => self.cursor = 0,
+            Key::End => self.cursor = chars.len(),
+            Key::Enter => return true,
+            _ => {}
+        }
+        self.text = chars.into_iter().collect();
+        false
+    }
+
+    /// Empties the field and returns what it held.
+    pub fn take(&mut self) -> String {
+        self.cursor = 0;
+        std::mem::replace(&mut self.text, String::new())
+    }
+}
+
+/// A single-line text field. Give it a unique `id`, and route keys to it with
+/// `.on_key(|this, key| { this.edit.apply(key); })`. It shows the cursor
+/// while focused, and `placeholder` while empty.
+pub fn text_input<V>(id: &str, edit: &TextEdit, focused: bool, placeholder: &str) -> Div<V> {
+    let field = div()
+        .id(id)
+        .focusable()
+        .flex_row()
+        .items_center()
+        .px(12.0)
+        .h(36.0)
+        .rounded(8.0)
+        .bg(rgb(0xffffff))
+        .border(1.0, rgb(0xcbd5e1))
+        .overflow_hidden();
+    let caret = div().w(1.5).h(18.0).bg(rgb(0x0f172a)).flex_shrink_0();
+    if edit.text.is_empty() {
+        let field = if focused { field.child(caret) } else { field };
+        return field.child(text(placeholder).color(rgb(0x94a3b8)));
+    }
+    if !focused {
+        return field.child(text(edit.text.clone()));
+    }
+    let chars: Vec<char> = edit.text.chars().collect();
+    let before: String = chars[..edit.cursor].iter().collect();
+    let after: String = chars[edit.cursor..].iter().collect();
+    let mut field = field;
+    if !before.is_empty() {
+        field = field.child(text(before));
+    }
+    field = field.child(caret);
+    if !after.is_empty() {
+        field = field.child(text(after));
+    }
+    field
+}
