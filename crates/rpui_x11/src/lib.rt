@@ -81,7 +81,8 @@ impl Request {
 
 pub enum Event {
     Expose,
-    /// A mouse button: 1 is the left one, and 4 and 5 are the wheel.
+    /// A mouse button: 1 is the left one, 2 the middle, 3 the right, and
+    /// 4 and 5 are the wheel.
     Press { button: u8, x: i16, y: i16 },
     Motion { x: i16, y: i16 },
     Key { code: u8, state: u16 },
@@ -292,9 +293,11 @@ pub fn run<V: Render>(mut window: Window<V>, title: &str) {
                 match button {
                     4 => window.scroll(p, -48.0),
                     5 => window.scroll(p, 48.0),
-                    _ => {
+                    1 => {
                         window.click(p);
                     }
+                    // Right, middle and sideways scrolling do nothing yet.
+                    _ => {}
                 }
                 true
             }

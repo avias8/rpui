@@ -157,6 +157,12 @@ impl<V> Div<V> {
         self
     }
 
+    /// Scrolls a scrolling element to its end when this frame is laid out.
+    pub fn scroll_to_end(mut self) -> Div<V> {
+        self.style.scroll_to_end = true;
+        self
+    }
+
     pub fn flex_row(mut self) -> Div<V> {
         self.style.direction = Direction::Row;
         self.style.align = Align::Start;

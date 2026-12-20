@@ -14,7 +14,7 @@ use crate::color::Rgba;
 use crate::element::{Div, Element};
 use crate::geometry::{px_bounds, Bounds, Point};
 use crate::input::{Key, KeyEvent};
-use crate::layout::{arrange, focus_order, hit_test, key_target, path_at, Handlers, Node};
+use crate::layout::{arrange, focus_order, hit_test, key_target, path_at, scroll_of, scroll_offsets, Handlers, Node};
 use crate::num::usize_f32;
 use crate::png;
 use crate::raster::Canvas;
@@ -97,6 +97,22 @@ impl<V: Render> Window<V> {
         let root: Element<V> = Element::Div(self.view.render(&cx));
         let mut handlers = Handlers { click: Vec::new(), key: Vec::new() };
         let node = arrange(root, self.bounds(), TextStyle::default(), &self.fonts, &self.scrolls, &mut handlers);
+        // Remember the offsets layout settled on. One at the end is kept as
+        // SCROLL_END, so the element stays at its end as content grows.
+        let mut offsets = Vec::new();
+        scroll_offsets(&node, &mut offsets);
+        for (id, offset) in offsets {
+            let mut found = false;
+            for entry in self.scrolls.iter_mut() {
+                if entry.0 == id {
+                    entry.1 = offset;
+                    found = true;
+                }
+            }
+            if !found {
+                self.scrolls.push((id, offset));
+            }
+        }
         self.frame = Some((node, handlers));
     }
 
@@ -191,16 +207,22 @@ impl<V: Render> Window<V> {
             }
         }
         if let Some(id) = target {
+            // Move from the position on screen, clamped to the content.
+            let mut next = 0.0;
+            if let Some((node, _)) = &self.frame {
+                if let Some(s) = scroll_of(node, &id) {
+                    next = s.stored(s.offset + dy);
+                }
+            }
             let mut found = false;
             for entry in self.scrolls.iter_mut() {
                 if entry.0 == id {
-                    // Layout clamps the offset to the content.
-                    entry.1 = crate::geometry::max(entry.1 + dy, 0.0);
+                    entry.1 = next;
                     found = true;
                 }
             }
             if !found {
-                self.scrolls.push((id, crate::geometry::max(dy, 0.0)));
+                self.scrolls.push((id, next));
             }
             self.frame = None;
         }

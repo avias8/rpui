@@ -66,6 +66,9 @@ pub struct Style {
     pub overflow_hidden: bool,
     /// Children scroll vertically inside the content box. Needs an id.
     pub overflow_scroll_y: bool,
+    /// Scroll to the end of the content on this layout, as a chat or log does
+    /// when a row is added.
+    pub scroll_to_end: bool,
     pub padding: Edges,
     pub background: Option<Rgba>,
     /// A vertical gradient from `background` to this color.
@@ -96,6 +99,7 @@ impl Style {
             flex_shrink: 1.0,
             overflow_hidden: false,
             overflow_scroll_y: false,
+            scroll_to_end: false,
             padding: Edges::zero(),
             background: None,
             gradient_to: None,

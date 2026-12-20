@@ -288,6 +288,7 @@ pub fn arrange<V>(element: Element<V>, bounds: Bounds, inherited: TextStyle, fon
             if scrolling {
                 let content_size = total_base + gaps;
                 let wanted = match &d.id {
+                    _ if style.scroll_to_end => content_size,
                     Some(id) => offset_of(scrolls, id),
                     None => 0.0,
                 };
@@ -447,6 +448,54 @@ pub fn path_at(node: &Node, p: crate::geometry::Point, out: &mut Vec<(String, bo
 }
 
 /// The ids of focusable nodes, in tree order, for Tab.
+/// A stored scroll offset meaning "stay at the end", so a list that was
+/// scrolled to the bottom stays there when rows are added or it is resized.
+pub const SCROLL_END: f32 = 1.0e9;
+
+impl Scroll {
+    /// The largest offset the content allows.
+    pub fn max_offset(&self) -> f32 {
+        max(self.content - self.viewport, 0.0)
+    }
+
+    /// The offset to remember for a position: SCROLL_END at the very end.
+    pub fn stored(&self, offset: f32) -> f32 {
+        let end = self.max_offset();
+        let offset = max(0.0, crate::geometry::min(offset, end));
+        if end > 0.0 && offset >= end {
+            SCROLL_END
+        } else {
+            offset
+        }
+    }
+}
+
+/// The offset to remember for every scrolling element with an id, in tree
+/// order.
+pub fn scroll_offsets(node: &Node, out: &mut Vec<(String, f32)>) {
+    if let NodeKind::Div { id: Some(id), scroll: Some(s), .. } = &node.kind {
+        out.push((id.clone(), s.stored(s.offset)));
+    }
+    for child in &node.children {
+        scroll_offsets(child, out);
+    }
+}
+
+/// The scroll state of the element with this id, if it scrolls.
+pub fn scroll_of(node: &Node, id: &str) -> Option<Scroll> {
+    if let NodeKind::Div { id: Some(own), scroll: Some(s), .. } = &node.kind {
+        if own == id {
+            return Some(*s);
+        }
+    }
+    for child in &node.children {
+        if let Some(s) = scroll_of(child, id) {
+            return Some(s);
+        }
+    }
+    None
+}
+
 pub fn focus_order(node: &Node, out: &mut Vec<String>) {
     if let NodeKind::Div { id: Some(id), focusable: true, .. } = &node.kind {
         out.push(id.clone());

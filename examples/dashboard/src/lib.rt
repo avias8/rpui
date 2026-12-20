@@ -36,6 +36,8 @@ pub struct Dashboard {
     count: u32,
     tasks: Vec<Task>,
     new_task: TextEdit,
+    /// Set when a milestone is added, so the list scrolls to show it.
+    follow: bool,
 }
 
 const PAGES: [&str; 4] = ["Overview", "Elements", "Layout", "Proofs"];
@@ -54,6 +56,7 @@ impl Dashboard {
                 task("Contracts on layout", "Prove children stay inside their parent", false),
             ],
             new_task: TextEdit::new(),
+            follow: false,
         }
     }
 
@@ -66,6 +69,7 @@ impl Dashboard {
         let title = self.new_task.take();
         if !title.trim().is_empty() {
             self.tasks.push(Task { title, detail: "Added from the text field".to_string(), done: false });
+            self.follow = true;
         }
     }
 }
@@ -167,10 +171,13 @@ fn counter(view: &Dashboard) -> Div<Dashboard> {
         )
 }
 
-fn task_list(view: &Dashboard, cx: &Context) -> Div<Dashboard> {
+fn task_list(view: &Dashboard, cx: &Context, follow: bool) -> Div<Dashboard> {
     let done = view.completed();
     let total = view.tasks.len();
     let mut list = div().id("milestones").overflow_y_scroll().flex_1().flex_col().gap(2.0);
+    if follow {
+        list = list.scroll_to_end();
+    }
     for (i, task) in view.tasks.iter().enumerate() {
         let row = div()
             .flex_row()
@@ -227,6 +234,8 @@ fn task_list(view: &Dashboard, cx: &Context) -> Div<Dashboard> {
 
 impl Render for Dashboard {
     fn render(&mut self, cx: &Context) -> Div<Dashboard> {
+        let follow = self.follow;
+        self.follow = false;
         let done = self.completed();
         let main = div()
             .flex_1()
@@ -251,7 +260,7 @@ impl Render for Dashboard {
             )
             .child(
                 div().flex_row().items_stretch().gap(16.0).flex_1()
-                    .child(div().flex_1().flex_col().gap(16.0).child(task_list(self, cx)))
+                    .child(div().flex_1().flex_col().gap(16.0).child(task_list(self, cx, follow)))
                     .child(div().w(if cx.width < 1000 { 320.0 } else { 340.0 }).flex_col().gap(16.0)
                         .child(counter(self))
                         .child(
