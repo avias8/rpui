@@ -47,7 +47,7 @@ impl Context {
 
 /// State that can draw itself. `render` runs every frame, so the UI is always
 /// a function of the state, and handlers change the state with `&mut Self`.
-pub trait Render {
+pub trait Render: Sized {
     fn render(&mut self, cx: &Context) -> Div<Self>;
 }
 

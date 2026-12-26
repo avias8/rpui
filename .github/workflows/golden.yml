@@ -25,3 +25,21 @@ jobs:
         with:
           name: frames
           path: build/frames
+
+  rust-comparison:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [llvm, cranelift]
+        opt: [0, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust nightly and Cranelift
+        run: |
+          rustup toolchain install nightly-2026-08-15 --profile minimal
+          rustup component add rustc-codegen-cranelift --toolchain nightly-2026-08-15
+      - name: Build the same UI sources
+        run: scripts/build-rust.sh ${{ matrix.backend }} ${{ matrix.opt }}
+      - name: Compare all six golden frames
+        run: scripts/test.sh build/rust-${{ matrix.backend }}-O${{ matrix.opt }}/showcase
