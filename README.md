@@ -157,3 +157,5 @@ Next steps include a TrueType rasterizer in Rattle (to replace the baked atlas),
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The glyph data is derived from Inter, under the SIL Open Font License 1.1. RPUI is an independent project, not affiliated with Anthropic or Zed Industries.
+
+See [experimental Rust/Cranelift comparison](docs/cranelift.md) for an opt-in, byte-identical golden-test development lane.
